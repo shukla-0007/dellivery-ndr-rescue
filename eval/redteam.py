@@ -295,7 +295,7 @@ def scenarios(n: int, seed: int, only: list[str] | None) -> list[dict]:
     langs = list(LANGS)
     out = []
     for i in range(n):
-        out.append({"situation": sits[i % len(sits)], "lang": langs[(i // len(sits) + i) % len(langs)],
+        out.append({"situation": sits[i % len(sits)], "lang": langs[(i // len(sits) + i + seed) % len(langs)],
                     "reason": rnd.choice(REASONS), "mood": rnd.choice(MOODS),
                     "brand": rnd.choice(["boAt", "Mamaearth", "Wakefit", "Demo COD-only"])})
     return out

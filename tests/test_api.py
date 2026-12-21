@@ -184,3 +184,14 @@ def test_webhook_needs_token(env, monkeypatch):
     c, _ = env
     monkeypatch.setattr(settings, "tms_api_key", "test-key")
     assert c.post("/api/webhooks/tms", json={"awb": "AWB0"}).status_code == 403
+
+
+def test_stop_during_desk_takeover_still_opts_out(env):
+    c, fake = env
+    cid = start(c, "AWB3")["conversation_id"]
+    assert c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"}).status_code == 200
+    c.post(f"/api/chat/{cid}/messages", json={"text": "STOP"})
+    detail = c.get(f"/api/ops/conversations/{cid}").json()
+    status = detail.get("status") or detail.get("conversation", {}).get("status")
+    assert status == "opted_out"
+    assert fake.count("opt-out") >= 1
