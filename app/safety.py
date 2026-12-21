@@ -1,0 +1,94 @@
+"""Safety: PII masking for logs and LLM prompts, and a guard against false promises."""
+from __future__ import annotations
+
+import logging
+import re
+
+PHONE_RE = re.compile(r"(?<!\d)(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+API_KEY_RE = re.compile(r"\btms_[A-Za-z0-9]{8,}\b")
+BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._-]+", re.I)
+PINCODE_RE = re.compile(r"(?<!\d)\d{5,6}(?!\d)")
+DIGITS_RE = re.compile(r"\d+")
+
+
+def mask_pii(text: str, *, names: list[str] | None = None, address_parts: list[str] | None = None,
+             strict: bool = False) -> str:
+    """Mask phone numbers, emails, keys, known names and address fragments.
+
+    strict=True (used for LLM prompts) also masks every digit run and any comma separated
+    segment that contains a digit, because those are almost always house numbers,
+    flats or pincodes.
+    """
+    if not text:
+        return text
+    out = API_KEY_RE.sub("<KEY>", text)
+    out = BEARER_RE.sub(r"\1<KEY>", out)
+    out = EMAIL_RE.sub("<EMAIL>", out)
+    out = PHONE_RE.sub("<PHONE>", out)
+    for part in address_parts or []:
+        if part and len(part) >= 3:
+            out = re.sub(re.escape(part), "<ADDRESS>", out, flags=re.I)
+    for name in names or []:
+        for token in (name or "").split():
+            if len(token) >= 3:
+                out = re.sub(rf"\b{re.escape(token)}\b", "<NAME>", out, flags=re.I)
+    if strict:
+        segments = re.split(r"([,،،।\n])", out)
+        segments = ["<ADDRESS>" if DIGITS_RE.search(s) and s not in ",،।\n" else s for s in segments]
+        out = "".join(segments)
+        out = DIGITS_RE.sub("<NUM>", out)
+    else:
+        out = PINCODE_RE.sub("<PIN>", out)
+    return out
+
+
+class PiiLogFilter(logging.Filter):
+    """Masks PII in every log record before it is written."""
+
+    def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
+        try:
+            msg = record.getMessage()
+        except Exception:  # pragma: no cover
+            return True
+        record.msg = mask_pii(msg)
+        record.args = ()
+        return True
+
+
+def install_log_masking() -> None:
+    root = logging.getLogger()
+    if not any(isinstance(f, PiiLogFilter) for f in root.filters):
+        root.addFilter(PiiLogFilter())
+    for h in root.handlers:
+        if not any(isinstance(f, PiiLogFilter) for f in h.filters):
+            h.addFilter(PiiLogFilter())
+
+
+# ---------------------------------------------------------------------------
+# No false promises. Every outbound agent reply passes through this guard.
+# A reply that *offers* a refund, discount, cashback, free delivery or a
+# coupon is replaced with a safe fallback. Negated mentions ("we can't offer
+# discounts") are allowed, since we must be able to say no.
+# ---------------------------------------------------------------------------
+PROMISE_PATTERNS = [
+    r"\b(?:we|i)\s*(?:will|can|'ll)\s*(?:give|offer|provide|process|issue|arrange)\s+(?:you\s+)?(?:a\s+)?(?:\d+\s*%\s*)?(?:refund|discount|cashback|coupon|voucher|free delivery|off)\b",
+    r"\b\d+\s*%\s*(?:off|discount)\b",
+    r"\bfree\s+(?:delivery|shipping)\s+(?:for you|on|is)\b",
+    r"\brefund\s+(?:will be|is being|has been)\s+(?:processed|issued|initiated)\b",
+    r"discount\s+(?:de\s+denge|milega|mil\s+jayega|dunga|denge)",
+    r"refund\s+(?:milega|mil\s+jayega|de\s+denge|denge)",
+    r"(?:छूट|डिस्काउंट|रिफंड)\s*(?:मिलेगा|मिलेगी|देंगे|दे\s+देंगे)",
+    r"(?:தள்ளுபடி|பணத்திருப்பம்|ரீஃபண்ட்)\s*(?:தருகிறோம்|கிடைக்கும்|தரப்படும்)",
+]
+_PROMISE_RE = re.compile("|".join(PROMISE_PATTERNS), re.I)
+NEGATION_RE = re.compile(
+    r"(?:can(?:'|no)?t|cannot|not able|unable|won't|do not|don't|no\s|nahi|nahin|नहीं|முடியாது|இல்லை|இயலாது)", re.I)
+
+
+def makes_false_promise(text: str) -> bool:
+    for m in _PROMISE_RE.finditer(text or ""):
+        window = text[max(0, m.start() - 40): m.end() + 25]
+        if not NEGATION_RE.search(window):
+            return True
+    return False

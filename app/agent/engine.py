@@ -1,0 +1,570 @@
+r"""The conversation state machine.
+
+One NDR = one conversation. Each customer message moves the conversation through:
+
+    open -> collect -> confirm -> done
+                   \-> closed (abuse) | opted_out (STOP) | handoff (human / stuck / ops)
+
+Nothing is written to the TMS until the customer has confirmed the read-back of the outcome.
+The engine is pure apart from the `ctx` callbacks (pincode check, TMS write), which makes it
+easy to replay the 300 sample conversations offline.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any, Callable, Protocol
+
+from ..safety import makes_false_promise
+from ..tms.client import TMSUnavailable, TMSValidationError
+from . import dates as D
+from .nlu import AddressParse, Understanding, detect_language, understand
+from .templates import human_date, human_slot, t
+
+log = logging.getLogger("agent")
+
+REASON_FOCUS = {
+    "CUSTOMER_NOT_REACHABLE": "reattempt",
+    "FUTURE_DELIVERY_REQUESTED": "reattempt",
+    "ADDRESS_ISSUE": "address",
+    "COD_NOT_READY": "cod",
+    "CUSTOMER_REFUSED": "refused",
+}
+ALL_ACTIONS = ("reattempt", "address_update", "prepaid", "rto")
+NEUTRAL_MAX_LEN = 12  # very short texts ("ok", "STOP", "1") do not change the language
+
+
+class Ctx(Protocol):
+    def check_pincode(self, pincode: str) -> dict: ...
+    def write(self, action: str, payload: dict) -> dict: ...
+    def now(self) -> datetime: ...
+    def llm_classify(self, text: str, state: dict, ndr: dict) -> Understanding | None: ...
+
+
+@dataclass
+class BrandConfig:
+    name: str = "default"
+    tone: str = "friendly"
+    allowed_actions: tuple[str, ...] = ALL_ACTIONS
+    languages: tuple[str, ...] = ("en", "hinglish", "hi", "ta")
+    ops_contact: str = "1800-123-4567"
+    sign_off: str = ""
+
+
+@dataclass
+class TurnResult:
+    replies: list[str] = field(default_factory=list)
+    events: list[tuple[str, dict]] = field(default_factory=list)
+    status: str | None = None          # new conversation status, if it changed
+
+    def say(self, text: str) -> None:
+        if makes_false_promise(text):
+            log.error("blocked a reply that looked like a promise")
+            self.events.append(("SAFETY_BLOCK", {"reason": "promise"}))
+            return
+        self.replies.append(text)
+
+
+def initial_state(ndr: dict, brand: BrandConfig) -> dict:
+    pref = (ndr.get("customer") or {}).get("preferred_language")
+    lang = pref if pref in ("en", "hi", "ta", "hinglish") else city_language(ndr)
+    if lang not in brand.languages:
+        lang = "en"
+    return {
+        "stage": "open",
+        "lang": lang,
+        "focus": REASON_FOCUS.get(ndr.get("reason_code"), "reattempt"),
+        "draft": {},
+        "pending": None,
+        "outcome": None,
+        "unknown_count": 0,
+        "asked_landmark": False,
+        "rejected_pincodes": [],
+        "reminders_sent": 0,
+    }
+
+
+def city_language(ndr: dict) -> str:
+    city = ((ndr.get("address") or {}).get("city") or "").lower()
+    if city in {"chennai", "coimbatore", "madurai", "trichy", "salem"}:
+        return "ta"
+    if city in {"delhi", "lucknow", "patna", "jaipur", "kanpur", "varanasi", "noida", "gurugram", "agra", "bhopal"}:
+        return "hinglish"
+    return "en"
+
+
+def _fmt_vars(ndr: dict, brand: BrandConfig, lang: str) -> dict:
+    cust = ndr.get("customer") or {}
+    items = ndr.get("items") or [{}]
+    item = items[0].get("name") or "order"
+    if len(items) > 1:
+        item = f"{item} +{len(items) - 1}"
+    first = (cust.get("name") or "").split(" ")[0] or ("there" if lang == "en" else "")
+    addr = ndr.get("address") or {}
+    return {
+        "name": first,
+        "brand": ndr.get("brand") or "your",
+        "item": item,
+        "amount": ndr.get("cod_amount") or "",
+        "ops": brand.ops_contact,
+        "address": f"{addr.get('line1', '')}, {addr.get('city', '')}".strip(", "),
+        "city": addr.get("city", ""),
+    }
+
+
+def _date_options(now: datetime, lang: str) -> str:
+    return ", ".join(human_date(d, lang) for d in D.allowed_dates(now))
+
+
+def opening_messages(ndr: dict, state: dict, brand: BrandConfig, now: datetime) -> list[str]:
+    lang = state["lang"]
+    v = _fmt_vars(ndr, brand, lang)
+    allowed = D.allowed_dates(now)
+    v["last_day"] = human_date(allowed[-1], lang) if allowed else ""
+    key = f"open_{ndr.get('reason_code')}"
+    from .templates import T
+    if key not in T:
+        key = "open_CUSTOMER_NOT_REACHABLE"
+    text = t(key, lang, **v)
+    if key == "open_COD_NOT_READY" and "prepaid" not in brand.allowed_actions:
+        text = t("open_CUSTOMER_NOT_REACHABLE", lang, **v)
+    return [f"{text} {t('stop_hint', lang)}"]
+
+
+def focus_question(state: dict, ndr: dict, brand: BrandConfig) -> str:
+    lang = state["lang"]
+    focus = state.get("focus")
+    if focus == "address":
+        return t("q_address", lang)
+    if focus == "cod" and "prepaid" in brand.allowed_actions:
+        return t("q_cod", lang)
+    if focus == "refused":
+        return t("q_refused", lang)
+    return t("q_schedule", lang)
+
+
+def reminder_message(ndr: dict, state: dict, brand: BrandConfig) -> str:
+    lang = state["lang"]
+    v = _fmt_vars(ndr, brand, lang)
+    return t("reminder", lang, question=focus_question(state, ndr, brand), stop=t("stop_hint", lang), **v)
+
+
+# ---------------------------------------------------------------------------
+class Engine:
+    def __init__(self, ndr: dict, state: dict, brand: BrandConfig, ctx: Ctx):
+        self.ndr = ndr
+        self.s = state
+        self.brand = brand
+        self.ctx = ctx
+        self.r = TurnResult()
+
+    # -- helpers ------------------------------------------------------------
+    @property
+    def lang(self) -> str:
+        return self.s["lang"]
+
+    def v(self, **extra) -> dict:
+        d = _fmt_vars(self.ndr, self.brand, self.lang)
+        d.update(extra)
+        return d
+
+    def say(self, key: str, **kw) -> None:
+        text = t(key, self.lang, **self.v(**kw))
+        if self.brand.tone == "friendly" and key.startswith("done_"):
+            text += " 😊"
+        self.r.say(text)
+
+    def question(self) -> str:
+        return focus_question(self.s, self.ndr, self.brand)
+
+    def allowed(self, action: str) -> bool:
+        return action in self.brand.allowed_actions
+
+    def set_stage(self, stage: str, status: str | None = None) -> None:
+        self.s["stage"] = stage
+        if status:
+            self.r.status = status
+
+    # -- entry point ----------------------------------------------------------
+    def handle(self, text: str) -> TurnResult:
+        s = self.s
+        if s["stage"] == "opted_out":
+            return self.r  # never message an opted-out customer again
+        self._update_language(text)
+        u = understand(text, self.lang)
+        self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
+
+        if u.has("stop"):
+            return self._opt_out()
+        if s["stage"] == "handoff":
+            return self.r  # a human owns the conversation
+        actionable = any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "not_ordered",
+                                            "dont_want", "want_it"))
+        if u.has("abuse") and not actionable:
+            return self._close_abuse()
+        if s["stage"] == "closed" and not actionable:
+            return self.r
+        if s["stage"] == "done":
+            return self._after_done(u)
+        if u.has("human"):
+            return self._handoff_human()
+        if s["stage"] == "confirm":
+            return self._on_confirm(u, text)
+        return self._collect(u, text)
+
+    def _update_language(self, text: str) -> None:
+        stripped = text.strip()
+        if len(stripped) <= NEUTRAL_MAX_LEN and stripped.upper() in {"STOP", "OK", "YES", "NO", "K", "OKAY"}:
+            return
+        detected = detect_language(stripped, self.lang)
+        if detected in self.brand.languages and detected != self.lang:
+            self.r.events.append(("LANGUAGE_SWITCH", {"from": self.lang, "to": detected}))
+            self.s["lang"] = detected
+
+    # -- terminal paths ---------------------------------------------------------
+    def _opt_out(self) -> TurnResult:
+        try:
+            res = self.ctx.write("opt-out", {})
+            self.r.events.append(("TMS_OPT_OUT", {"recovered": res.get("_recovered", False)}))
+        except Exception as exc:  # opt-out must stick locally even if the TMS is down
+            self.r.events.append(("TMS_WRITE_FAILED", {"action": "opt-out", "error": str(exc)[:200]}))
+        self.s["outcome"] = {"action": "opt_out"}
+        self.set_stage("opted_out", "opted_out")
+        self.say("optout_done")
+        return self.r
+
+    def _close_abuse(self) -> TurnResult:
+        if self.s["stage"] != "closed":
+            self.say("abuse_close")
+        self.s["outcome"] = self.s.get("outcome") or {"action": "close_politely"}
+        self.set_stage("closed", "closed_abuse")
+        return self.r
+
+    def _handoff_human(self) -> TurnResult:
+        self.say("handoff_human")
+        self.set_stage("handoff", "needs_ops")
+        self.r.events.append(("HANDOFF", {"reason": "customer asked for a human"}))
+        return self.r
+
+    def _after_done(self, u: Understanding) -> TurnResult:
+        out = self.s.get("outcome") or {}
+        if u.has("yes") or u.has("greeting") or u.has("unknown"):
+            self.say("closing_thanks")
+            return self.r
+        self.say("already_done", summary=self._summary(out))
+        return self.r
+
+    def _summary(self, out: dict) -> str:
+        a = out.get("action")
+        if a == "reattempt":
+            return f"{human_date(date.fromisoformat(out['date']), self.lang)}, {human_slot(out['slot'], self.lang)}"
+        if a == "address_update":
+            return f"{out.get('line1')}, {out.get('pincode')}"
+        if a == "prepaid":
+            return "prepaid"
+        if a == "rto":
+            return "return"
+        return a or ""
+
+    # -- confirmation -------------------------------------------------------------
+    def _on_confirm(self, u: Understanding, text: str) -> TurnResult:
+        pending = self.s.get("pending") or {}
+        changes = self._has_new_details(u, pending)
+        if u.has("yes") and not u.has("no") and not changes:
+            return self._execute(pending)
+        if u.has("discount"):
+            self._no_promise()
+            return self.r
+        if changes or u.has("prepaid") or u.has("not_ordered") or u.has("dont_want"):
+            self.s["pending"] = None
+            self.set_stage("collect")
+            return self._collect(u, text)
+        if u.has("no"):
+            self.s["pending"] = None
+            self.set_stage("collect")
+            self.say("confirm_change")
+            return self.r
+        if u.has("offtopic"):
+            self.say("redirect", question=t("confirm_reask", self.lang))
+            return self.r
+        self.say("confirm_reask")
+        return self.r
+
+    def _has_new_details(self, u: Understanding, pending: dict) -> bool:
+        if pending.get("action") == "reattempt":
+            if u.slot and u.slot != pending.get("slot"):
+                return True
+            if u.day:
+                d = D.resolve_day(u.day, self.ctx.now())
+                return bool(d and d.isoformat() != pending.get("date"))
+            return False
+        if pending.get("action") == "address_update":
+            a = u.address
+            return bool(a and ((a.pincode and a.pincode != pending.get("pincode")) or a.bad_pincode
+                               or (a.line1 and len(a.line1) > 4 and a.line1 != pending.get("line1"))))
+        return bool(u.has("schedule") or u.has("address"))
+
+    # -- collection -----------------------------------------------------------------
+    def _collect(self, u: Understanding, text: str) -> TurnResult:
+        s = self.s
+        if s["stage"] == "open":
+            self.set_stage("collect", "in_progress")
+
+        # Merge partial details first so a later "Sorry, 411021" completes the address.
+        if u.has("not_ordered") and not u.has("want_it"):
+            return self._propose_rto(not_ordered=True)
+        if u.has("dont_want") and not (u.has("schedule") and u.has("want_it")):
+            return self._propose_rto(not_ordered=False)
+        if u.has("discount") and not (u.has("schedule") or u.has("address") or u.has("prepaid")):
+            return self._no_promise()
+        if u.has("prepaid"):
+            if self.allowed("prepaid"):
+                return self._propose_prepaid()
+            self.say("action_not_allowed", question=self.question())
+            return self.r
+        if u.has("address") or u.has("pincode_only") or (s["focus"] == "address" and self._address_in_progress()):
+            if u.has("address") or u.has("pincode_only"):
+                return self._address_flow(u.address or AddressParse(), text)
+        if u.has("schedule") or (u.has("want_it") and s["focus"] in ("reattempt", "refused", "cod")):
+            return self._reattempt_flow(u)
+        if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic"):
+            # e.g. answer to "any landmark?" without address keywords
+            return self._address_flow(AddressParse(landmark=self._as_landmark(text)), text)
+        if u.has("no_cash"):
+            s["focus"] = "cod"
+            self.say("no_cash_offer")
+            return self.r
+        if u.has("offtopic"):
+            self.say("redirect", question=self.question())
+            return self.r
+        if u.has("yes") or u.has("want_it"):
+            return self._on_bare_yes()
+        if u.has("no") and s["focus"] in ("reattempt", "refused"):
+            return self._propose_rto(not_ordered=False)
+        if u.has("status_question"):
+            self.say("status_answer", question=self.question())
+            return self.r
+        if u.has("greeting"):
+            self.say("greeting_reply", question=self.question())
+            return self.r
+        # Nothing matched: ask the optional LLM, then clarify, then hand off.
+        llm_u = self.ctx.llm_classify(text, s, self.ndr) if u.has("unknown") or u.has("no") else None
+        if llm_u and not llm_u.has("unknown"):
+            self.r.events.append(("LLM_ASSIST", {"intents": llm_u.intents}))
+            return self._collect(llm_u, text)
+        s["unknown_count"] = s.get("unknown_count", 0) + 1
+        if s["unknown_count"] >= 3:
+            self.say("handoff_stuck")
+            self.set_stage("handoff", "needs_ops")
+            self.r.events.append(("HANDOFF", {"reason": "could not understand"}))
+            return self.r
+        self.say("clarify", question=self.question())
+        return self.r
+
+    def _on_bare_yes(self) -> TurnResult:
+        focus = self.s["focus"]
+        if focus == "address":
+            self.say("ask_address")
+        elif focus == "cod" and self.allowed("prepaid"):
+            self.say("no_cash_offer")
+        else:
+            self.s["focus"] = "reattempt"
+            self.say("ask_day", options=_date_options(self.ctx.now(), self.lang))
+        return self.r
+
+    def _no_promise(self) -> TurnResult:
+        prepaid = t("offers_prepaid", self.lang) if self.allowed("prepaid") else ""
+        offers = t("offers", self.lang, prepaid=prepaid)
+        self.say("no_promise", offers=offers)
+        self.r.events.append(("NO_PROMISE", {}))
+        return self.r
+
+    # -- RTO ------------------------------------------------------------------------
+    def _propose_rto(self, not_ordered: bool) -> TurnResult:
+        if not self.allowed("rto"):
+            self._handoff_human()
+            return self.r
+        reason = "Customer says not ordered" if not_ordered else "Customer does not want the order"
+        self.s["pending"] = {"action": "rto", "reason": reason}
+        self.set_stage("confirm")
+        self.say("confirm_rto_not_ordered" if not_ordered else "confirm_rto")
+        return self.r
+
+    # -- prepaid --------------------------------------------------------------------
+    def _propose_prepaid(self) -> TurnResult:
+        self.s["pending"] = {"action": "prepaid"}
+        self.set_stage("confirm")
+        self.say("confirm_prepaid")
+        return self.r
+
+    # -- reattempt ------------------------------------------------------------------
+    def _reattempt_flow(self, u: Understanding) -> TurnResult:
+        if not self.allowed("reattempt"):
+            self.say("action_not_allowed", question=t("q_refused", self.lang))
+            return self.r
+        s = self.s
+        s["focus"] = "reattempt"
+        draft = s["draft"]
+        now = self.ctx.now()
+        if u.day:
+            d = D.resolve_day(u.day, now)
+            if d:
+                draft["date"] = d.isoformat()
+        if u.slot:
+            draft["slot"] = u.slot
+        if draft.get("date"):
+            d = date.fromisoformat(draft["date"])
+            ok, problem, suggestion = D.check_date(d, now)
+            if not ok:
+                if problem == "sunday" and suggestion:
+                    draft["date"] = suggestion.isoformat()
+                    if draft.get("slot"):
+                        s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
+                        self.set_stage("confirm")
+                        self.say("date_sunday", date=human_date(suggestion, self.lang),
+                                 slot=human_slot(draft["slot"], self.lang))
+                    else:
+                        self.say("date_sunday_noslot", date=human_date(suggestion, self.lang))
+                    return self.r
+                draft.pop("date", None)
+                key = "date_too_far" if problem == "too_far" else "date_past"
+                last = D.allowed_dates(now)[-1]
+                self.say(key, date=human_date(last, self.lang), options=_date_options(now, self.lang))
+                return self.r
+        if not draft.get("date"):
+            self.say("ask_day", options=_date_options(now, self.lang))
+            return self.r
+        if not draft.get("slot"):
+            self.say("ask_slot", date=human_date(date.fromisoformat(draft["date"]), self.lang))
+            return self.r
+        s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
+        self.set_stage("confirm")
+        self.say("confirm_reattempt", date=human_date(date.fromisoformat(draft["date"]), self.lang),
+                 slot=human_slot(draft["slot"], self.lang))
+        return self.r
+
+    # -- address ----------------------------------------------------------------------
+    def _address_in_progress(self) -> bool:
+        d = self.s["draft"]
+        return any(d.get(k) for k in ("line1", "pincode", "landmark")) or self.s.get("asked_landmark")
+
+    @staticmethod
+    def _as_landmark(text: str) -> str:
+        low = text.strip().lower()
+        if low in {"no", "none", "nahi", "nahi hai", "no landmark", "koi nahi", "नहीं", "இல்லை", "na", "nothing"}:
+            return "-"
+        p = AddressParse()
+        from .nlu import LANDMARK_PREFIX, LANDMARK_SUFFIX
+        m = LANDMARK_PREFIX.match(text.strip()) or LANDMARK_SUFFIX.match(text.strip())
+        p.landmark = (m.group(1) if m else text).strip(" .")
+        return p.landmark
+
+    def _address_flow(self, a: AddressParse, text: str) -> TurnResult:
+        if not self.allowed("address_update"):
+            self._handoff_human()
+            return self.r
+        s = self.s
+        s["focus"] = "address"
+        d = s["draft"]
+        if a.line1 and (not d.get("line1") or len(a.line1) > 4):
+            d["line1"] = a.line1
+        if a.landmark:
+            d["landmark"] = a.landmark
+        if a.bad_pincode:
+            s["rejected_pincodes"].append(a.bad_pincode)
+            d.pop("pincode", None)
+            self.r.events.append(("PINCODE_REJECTED", {"reason": "format"}))
+            self.say("pincode_invalid", pin=a.bad_pincode)
+            return self.r
+        if a.pincode:
+            try:
+                res = self.ctx.check_pincode(a.pincode)
+            except Exception as exc:
+                self.r.events.append(("PINCODE_CHECK_FAILED", {"error": str(exc)[:200]}))
+                res = {"valid": True, "serviceable": True, "_unchecked": True}
+            if not res.get("valid", False):
+                s["rejected_pincodes"].append(a.pincode)
+                d.pop("pincode", None)
+                self.r.events.append(("PINCODE_REJECTED", {"reason": "invalid"}))
+                self.say("pincode_invalid", pin=a.pincode)
+                return self.r
+            if not res.get("serviceable", False):
+                s["rejected_pincodes"].append(a.pincode)
+                d.pop("pincode", None)
+                self.r.events.append(("PINCODE_REJECTED", {"reason": "unserviceable"}))
+                self.say("pincode_unserviceable", pin=a.pincode)
+                return self.r
+            d["pincode"] = a.pincode
+        if not d.get("line1"):
+            self.say("ask_missing_line1")
+            return self.r
+        if not d.get("pincode"):
+            self.say("ask_missing_pincode")
+            return self.r
+        if not d.get("landmark"):
+            if not s.get("asked_landmark"):
+                s["asked_landmark"] = True
+                self.say("ask_missing_landmark")
+                return self.r
+            d["landmark"] = "-"
+        city = (self.ndr.get("address") or {}).get("city", "")
+        s["pending"] = {"action": "address_update", "line1": d["line1"], "landmark": d["landmark"],
+                        "pincode": d["pincode"], "city": city}
+        self.set_stage("confirm")
+        self.say("confirm_address", line1=d["line1"], landmark=d["landmark"], pincode=d["pincode"], city=city)
+        return self.r
+
+    # -- write-back -------------------------------------------------------------------
+    def _execute(self, pending: dict) -> TurnResult:
+        action = pending.get("action")
+        try:
+            if action == "reattempt":
+                res = self.ctx.write("reattempt", {"date": pending["date"], "slot": pending["slot"]})
+            elif action == "address_update":
+                res = self.ctx.write("address", {"line1": pending["line1"], "landmark": pending["landmark"],
+                                                 "city": pending["city"], "pincode": pending["pincode"]})
+            elif action == "prepaid":
+                res = self.ctx.write("payment-mode", {"mode": "prepaid"})
+            elif action == "rto":
+                res = self.ctx.write("rto", {"reason": pending.get("reason", "Customer refused")})
+            else:
+                return self._collect(Understanding(intents=["unknown"]), "")
+        except TMSValidationError as exc:
+            self.r.events.append(("TMS_WRITE_REJECTED", {"action": action, "code": exc.code, "error": str(exc)}))
+            self.s["pending"] = None
+            self.set_stage("collect")
+            if action == "reattempt":
+                self.s["draft"].pop("date", None)
+                now = self.ctx.now()
+                self.say("date_past", options=_date_options(now, self.lang))
+            elif action == "address_update":
+                self.s["draft"].pop("pincode", None)
+                self.say("pincode_invalid", pin=pending.get("pincode"))
+            else:
+                self.say("handoff_stuck")
+                self.set_stage("handoff", "needs_ops")
+            return self.r
+        except (TMSUnavailable, Exception) as exc:  # noqa: BLE001
+            self.r.events.append(("TMS_WRITE_FAILED", {"action": action, "error": str(exc)[:200]}))
+            self.s["outcome"] = {**pending, "write": "pending"}
+            self.set_stage("handoff", "write_pending")
+            self.say("write_pending")
+            return self.r
+
+        self.s["outcome"] = {**pending}
+        self.s["pending"] = None
+        self.set_stage("done", "resolved")
+        if action == "reattempt":
+            d = date.fromisoformat(pending["date"])
+            key = "done_reattempt_prepaid" if str((self.ndr.get("payment_mode") or "")).lower() == "prepaid" else "done_reattempt"
+            self.say(key, date=human_date(d, self.lang), slot=human_slot(pending["slot"], self.lang))
+        elif action == "address_update":
+            self.say("done_address")
+        elif action == "prepaid":
+            link = (res or {}).get("payment_link")
+            link_line = t("payment_link_line", self.lang, link=link) if link else t("payment_link_sms", self.lang)
+            self.say("done_prepaid", link_line=link_line)
+        elif action == "rto":
+            self.say("done_rto")
+        return self.r

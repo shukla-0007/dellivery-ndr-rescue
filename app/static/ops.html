@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDR Rescue · Ops console</title>
+<style>
+  :root { --ink:#1b1f24; --muted:#5b6672; --line:#e3e7eb; --bg:#f6f7f9; --card:#fff; --accent:#0b6e4f; --warn:#b54708; --bad:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", sans-serif; color:var(--ink); background:var(--bg); font-size:14px; }
+  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:17px; margin:0; } h1 span { color:var(--muted); font-weight:400; }
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; padding:14px 20px 0; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+  .tile .v { font-size:22px; font-weight:650; font-variant-numeric: tabular-nums; } .tile .l { color:var(--muted); font-size:12px; }
+  .bar { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; align-items:center; }
+  select, input, button, textarea { font:inherit; }
+  select, input { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  button { padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { color:var(--bad); }
+  main { display:grid; grid-template-columns: minmax(380px, 44%) 1fr; gap:14px; padding:0 20px 20px; height:calc(100vh - 230px); min-height:420px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:auto; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
+  th { position:sticky; top:0; background:#fafbfc; font-weight:600; font-size:12px; color:var(--muted); }
+  tr.row { cursor:pointer; } tr.row:hover { background:#f3f7f5; } tr.sel { background:#e8f3ee; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; background:#eef1f4; }
+  .s-resolved { background:#dcfae6; color:#085d3a; } .s-needs_ops, .s-write_pending { background:#fef0c7; color:#93370d; }
+  .s-human { background:#e0eaff; color:#2d31a6; } .s-opted_out, .s-closed_abuse { background:#fee4e2; color:#912018; }
+  .detail { padding:14px 16px; }
+  .detail h2 { font-size:15px; margin:0 0 4px; } .meta { color:var(--muted); font-size:12.5px; margin-bottom:10px; }
+  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  .chat { display:flex; flex-direction:column; gap:6px; background:#efeae2; padding:10px; border-radius:8px; max-height:52vh; overflow:auto; }
+  .m { max-width:85%; padding:6px 9px; border-radius:8px; white-space:pre-wrap; font-size:13.5px; }
+  .m.agent { background:#fff; align-self:flex-start; } .m.customer { background:#d9fdd3; align-self:flex-end; } .m.ops { background:#fff7d6; align-self:flex-start; }
+  .m small { display:block; color:var(--muted); font-size:11px; }
+  .tl { font-size:12.5px; max-height:52vh; overflow:auto; } .tl div { padding:4px 0; border-bottom:1px dashed var(--line); }
+  .tl b { font-weight:600; } .tl code { color:var(--muted); font-size:11.5px; }
+  .actions { display:flex; gap:8px; margin:10px 0; flex-wrap:wrap; }
+  textarea { width:100%; min-height:56px; padding:8px; border:1px solid var(--line); border-radius:6px; }
+  .empty { color:var(--muted); padding:30px; text-align:center; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; height:auto; } .cols { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>NDR Rescue <span>· Ops console</span></h1>
+  <div style="display:flex;gap:8px;align-items:center">
+    <input id="agent" placeholder="Your name" size="10" aria-label="Agent name">
+    <input id="token" placeholder="Ops token" size="10" type="password" aria-label="Ops token">
+  </div>
+</header>
+<section class="tiles" id="tiles"></section>
+<div class="bar">
+  <select id="f-status" aria-label="Status"><option value="">All statuses</option><option>in_progress</option><option>resolved</option><option>needs_ops</option><option>write_pending</option><option>human</option><option>opted_out</option><option>closed_abuse</option></select>
+  <select id="f-reason" aria-label="Reason"><option value="">All reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
+  <select id="f-lang" aria-label="Language"><option value="">All languages</option><option>en</option><option>hinglish</option><option>hi</option><option>ta</option></select>
+  <input id="f-brand" placeholder="Brand" size="12" aria-label="Brand">
+  <input id="f-q" placeholder="Search AWB" size="14" aria-label="Search AWB">
+  <span style="flex:1"></span>
+  <select id="d-reason" aria-label="Demo reason"><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
+  <select id="d-lang" aria-label="Demo language"><option>en</option><option>hinglish</option><option>hi</option><option>ta</option></select>
+  <button id="demo" class="primary">New demo NDR</button>
+  <button id="poll">Poll TMS feed</button>
+</div>
+<main>
+  <div class="panel"><table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Lang</th><th>Status</th><th>Outcome</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div class="panel" id="detail"><div class="empty">Select a conversation</div></div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let selected = null;
+$('token').value = localStorage.getItem('opsToken') || '';
+$('agent').value = localStorage.getItem('opsAgent') || 'ops';
+$('token').addEventListener('change', () => localStorage.setItem('opsToken', $('token').value));
+$('agent').addEventListener('change', () => localStorage.setItem('opsAgent', $('agent').value));
+function api(path, opts={}) {
+  opts.headers = Object.assign({'Content-Type':'application/json', 'X-Ops-Token': $('token').value}, opts.headers || {});
+  return fetch(path, opts).then(async r => { if (!r.ok) throw new Error((await r.text()) || r.status); return r.json(); });
+}
+function el(tag, attrs={}, text) { const e = document.createElement(tag); Object.entries(attrs).forEach(([k,v]) => e.setAttribute(k, v)); if (text !== undefined) e.textContent = text; return e; }
+function pct(x) { return (x*100).toFixed(1) + '%'; }
+function dur(s) { if (s == null) return '–'; if (s < 60) return Math.round(s)+'s'; if (s < 3600) return Math.round(s/60)+'m'; return (s/3600).toFixed(1)+'h'; }
+async function loadMetrics() {
+  const m = await api('/api/ops/metrics');
+  const tiles = [['NDRs', m.ndrs], ['Contacted', m.contacted], ['Replied', m.replied], ['Resolved', m.resolved],
+    ['Rescued', m.rescued], ['Rescued %', pct(m.rescued_pct)], ['RTO confirmed', m.rto_confirmed],
+    ['Median time to resolve', dur(m.median_time_to_resolve_s)], ['Needs ops', m.needs_ops], ['Opted out', m.opted_out],
+    ['Cost / rescue', m.cost_per_rescued_inr == null ? '₹0' : '₹' + m.cost_per_rescued_inr]];
+  const box = $('tiles'); box.replaceChildren();
+  tiles.forEach(([l, v]) => { const t = el('div', {class:'tile'}); t.appendChild(el('div', {class:'v'}, String(v))); t.appendChild(el('div', {class:'l'}, l)); box.appendChild(t); });
+}
+async function loadList() {
+  const p = new URLSearchParams();
+  [['status','f-status'],['reason_code','f-reason'],['language','f-lang'],['brand','f-brand'],['q','f-q']].forEach(([k,id]) => { if ($(id).value) p.set(k, $(id).value); });
+  const d = await api('/api/ops/conversations?' + p.toString());
+  const tb = $('rows'); tb.replaceChildren();
+  d.items.forEach(c => {
+    const tr = el('tr', {class: 'row' + (c.id === selected ? ' sel' : '')});
+    tr.appendChild(el('td', {}, c.awb)); tr.appendChild(el('td', {}, c.brand || ''));
+    tr.appendChild(el('td', {}, (c.reason_code || '').replaceAll('_',' ').toLowerCase()));
+    tr.appendChild(el('td', {}, c.language || ''));
+    const st = el('td'); st.appendChild(el('span', {class:'pill s-' + c.status}, c.status)); tr.appendChild(st);
+    tr.appendChild(el('td', {}, (c.outcome && c.outcome.action) || ''));
+    tr.addEventListener('click', () => { selected = c.id; loadDetail(); loadList(); });
+    tb.appendChild(tr);
+  });
+  if (!d.items.length) { const tr = el('tr'); const td = el('td', {colspan:6, class:'empty'}, 'No conversations yet. Create a demo NDR or poll the TMS feed.'); tr.appendChild(td); tb.appendChild(tr); }
+}
+async function loadDetail() {
+  if (!selected) return;
+  const c = await api('/api/ops/conversations/' + selected);
+  const box = $('detail'); box.replaceChildren();
+  const wrap = el('div', {class:'detail'});
+  wrap.appendChild(el('h2', {}, c.awb + ' · ' + (c.brand || '')));
+  wrap.appendChild(el('div', {class:'meta'}, `${c.customer} ${c.phone} · ${c.city} · ${c.reason_code} · lang ${c.language} · status ${c.status}` + (c.handled_by ? ` · with ${c.handled_by}` : '')));
+  const acts = el('div', {class:'actions'});
+  const mk = (label, cls, fn) => { const b = el('button', {class: cls}, label); b.addEventListener('click', async () => { try { await fn(); } catch (e) { alert(e.message); } await loadDetail(); await loadList(); await loadMetrics(); }); acts.appendChild(b); };
+  if (c.status !== 'human') mk('Take over', 'primary', () => api(`/api/ops/conversations/${c.id}/takeover`, {method:'POST', body: JSON.stringify({agent: $('agent').value})}));
+  else mk('Hand back to agent', '', () => api(`/api/ops/conversations/${c.id}/release`, {method:'POST', body:'{}'}));
+  mk('Mark resolved', '', () => api(`/api/ops/conversations/${c.id}/resolve`, {method:'POST', body: JSON.stringify({agent: $('agent').value, note:'resolved by desk'})}));
+  const link = el('a', {href: '/chat/' + c.id, target: '_blank', rel: 'noopener'}, 'Open customer chat ↗'); acts.appendChild(link);
+  wrap.appendChild(acts);
+  const cols = el('div', {class:'cols'});
+  const chatCol = el('div'); chatCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Conversation'));
+  const chat = el('div', {class:'chat'});
+  c.messages.forEach(m => { const d = el('div', {class:'m ' + m.sender}); d.appendChild(el('small', {}, m.sender + ' · ' + new Date(m.at).toLocaleTimeString())); d.appendChild(document.createTextNode(m.text)); chat.appendChild(d); });
+  chatCol.appendChild(chat);
+  if (c.status === 'human') {
+    const ta = el('textarea', {placeholder:'Reply as ' + $('agent').value + ' (no refunds, discounts or free delivery)'});
+    const send = el('button', {class:'primary', style:'margin-top:6px'}, 'Send');
+    send.addEventListener('click', async () => { if (!ta.value.trim()) return; await api(`/api/ops/conversations/${c.id}/messages`, {method:'POST', body: JSON.stringify({agent: $('agent').value, text: ta.value})}); await loadDetail(); });
+    chatCol.appendChild(ta); chatCol.appendChild(send);
+  }
+  const tlCol = el('div'); tlCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Shipment timeline'));
+  const tl = el('div', {class:'tl'});
+  c.timeline.forEach(e => { const d = el('div'); d.appendChild(el('b', {}, e.type)); d.appendChild(document.createTextNode(' ' + new Date(e.at).toLocaleString() + ' ')); d.appendChild(el('code', {}, JSON.stringify(e.detail))); tl.appendChild(d); });
+  tlCol.appendChild(tl);
+  cols.appendChild(chatCol); cols.appendChild(tlCol); wrap.appendChild(cols);
+  box.appendChild(wrap);
+  chat.scrollTop = chat.scrollHeight;
+}
+['f-status','f-reason','f-lang'].forEach(id => $(id).addEventListener('change', loadList));
+['f-brand','f-q'].forEach(id => $(id).addEventListener('input', loadList));
+$('demo').addEventListener('click', async () => {
+  try { const d = await api('/api/ops/demo', {method:'POST', body: JSON.stringify({reason_code: $('d-reason').value, language: $('d-lang').value})});
+        selected = d.conversation_id; window.open(d.chat_url, '_blank', 'noopener'); refresh(); } catch (e) { alert(e.message); }
+});
+$('poll').addEventListener('click', async () => { try { const d = await api('/api/ops/poll?max_new=20', {method:'POST'}); refresh(); } catch (e) { alert(e.message); } });
+async function refresh() { try { await Promise.all([loadMetrics(), loadList()]); if (selected) await loadDetail(); } catch (e) { console.log(e); } }
+refresh(); setInterval(refresh, 5000);
+</script>
+</body>
+</html>

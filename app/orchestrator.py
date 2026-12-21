@@ -1,0 +1,339 @@
+"""Agent orchestrator: NDR in, conversation out, outcome written back, timeline kept.
+
+All conversation mutations go through here so that the eval hooks, the customer web chat,
+the poller, the webhook and the ops console share one code path.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import logging
+import threading
+from datetime import datetime, timedelta, timezone
+
+from .agent.ctx import TMSCtx
+from .agent.engine import Engine, initial_state, opening_messages, reminder_message
+from .brands import load_brands
+from .config import settings
+from .db import Conversation, Message, OptOut, SeenNdr, TimelineEvent, WriteLedger, session_scope, utcnow
+from .llm import build_llm
+from .tms.client import TMSClient, make_idempotency_key
+
+log = logging.getLogger("orchestrator")
+
+brands = load_brands(settings.brands_file)
+llm = build_llm()
+_clients: dict[str, TMSClient] = {}
+_clients_lock = threading.Lock()
+_conv_locks: dict[str, threading.Lock] = {}
+_conv_locks_lock = threading.Lock()
+
+TERMINAL = {"resolved", "opted_out", "closed_abuse"}
+
+
+def tenant_of(api_key: str) -> str:
+    return hashlib.sha256(api_key.encode()).hexdigest()[:12]
+
+
+def phone_hash(tenant: str, phone: str | None) -> str | None:
+    if not phone:
+        return None
+    return hashlib.sha256(f"{tenant}|{phone}".encode()).hexdigest()[:16]
+
+
+def client_for(api_key: str) -> TMSClient:
+    with _clients_lock:
+        c = _clients.get(api_key)
+        if c is None:
+            c = _clients[api_key] = TMSClient(api_key, settings.tms_base_url, rate_per_minute=settings.tms_rate_per_minute,
+                                              timeout=settings.tms_timeout_s, max_attempts=settings.tms_max_attempts)
+        return c
+
+
+def _lock(conv_id: str) -> threading.Lock:
+    with _conv_locks_lock:
+        return _conv_locks.setdefault(conv_id, threading.Lock())
+
+
+# ---------------------------------------------------------------------------
+# Timeline and ledger
+# ---------------------------------------------------------------------------
+def add_event(s, conv: Conversation | None, awb: str, type_: str, detail: dict | None = None, tenant: str | None = None):
+    s.add(TimelineEvent(tenant=tenant or (conv.tenant if conv else None), awb=awb,
+                        conversation_id=conv.id if conv else None, type=type_, detail=detail or {}))
+
+
+class LedgerCtx(TMSCtx):
+    """TMSCtx that records every write in the ledger and the timeline, and never repeats a
+    write the ledger already marks as done (protects against our own restarts and retries)."""
+
+    def __init__(self, client: TMSClient, conv: Conversation, session, **kw):
+        super().__init__(client, conv.awb, llm=llm, **kw)
+        self.conv = conv
+        self.s = session
+
+    def write(self, action: str, payload: dict) -> dict:
+        key = make_idempotency_key(self.client.api_key, self.awb, action, payload)
+        row = self.s.query(WriteLedger).filter_by(idempotency_key=key).one_or_none()
+        if row and row.status == "ok":
+            add_event(self.s, self.conv, self.awb, "TMS_WRITE_DEDUPED", {"action": action, "key": key})
+            return dict(row.response or {})
+        if not row:
+            row = WriteLedger(tenant=self.conv.tenant, awb=self.awb, action=action, payload=payload, idempotency_key=key)
+            self.s.add(row)
+        row.attempts = (row.attempts or 0) + 1
+        row.updated_at = utcnow()
+        add_event(self.s, self.conv, self.awb, "TMS_WRITE_REQUESTED", {"action": action, "payload": payload, "key": key})
+        self.s.flush()
+        try:
+            body = super().write(action, payload)
+        except Exception as exc:
+            row.status = "failed"
+            row.response = {"error": str(exc)[:300], "code": getattr(exc, "code", None)}
+            add_event(self.s, self.conv, self.awb, "TMS_WRITE_FAILED", {"action": action, "error": str(exc)[:300]})
+            self.s.flush()
+            raise
+        row.status = "ok"
+        row.response = {k: v for k, v in body.items() if not k.startswith("_")}
+        add_event(self.s, self.conv, self.awb, "TMS_WRITE_OK",
+                  {"action": action, "attempts": body.get("_attempts"), "recovered_by_readback": body.get("_recovered")})
+        self.s.flush()
+        return body
+
+
+# ---------------------------------------------------------------------------
+# Conversation lifecycle
+# ---------------------------------------------------------------------------
+def _store_messages(s, conv: Conversation, sender: str, texts: list[str]) -> None:
+    now = utcnow()
+    for txt in texts:
+        s.add(Message(conversation_id=conv.id, sender=sender, text=txt, created_at=now))
+    if texts and sender in ("agent", "ops"):
+        conv.last_agent_at = now
+        conv.agent_messages = (conv.agent_messages or 0) + len(texts)
+        if not conv.first_contact_at:
+            conv.first_contact_at = now
+        add_event(s, conv, conv.awb, "MESSAGE_SENT", {"by": sender, "count": len(texts)})
+
+
+def is_opted_out(s, tenant: str, ph: str | None) -> bool:
+    return bool(ph and s.query(OptOut).filter_by(tenant=tenant, phone_hash=ph).first())
+
+
+def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple[Conversation, list[str]]:
+    tenant = tenant_of(api_key)
+    brand = brands.get(ndr.get("brand"))
+    ph = phone_hash(tenant, (ndr.get("customer") or {}).get("phone"))
+    with session_scope() as s:
+        if source != "eval":
+            existing = (s.query(Conversation).filter_by(tenant=tenant, awb=ndr["awb"])
+                        .filter(Conversation.status.notin_(TERMINAL)).first())
+            if existing:
+                return existing, []
+        state = initial_state(ndr, brand)
+        conv = Conversation(tenant=tenant, awb=ndr["awb"], ndr_id=ndr.get("ndr_id"), brand=ndr.get("brand"),
+                            reason_code=ndr.get("reason_code"), language=state["lang"], status="new", source=source,
+                            ndr=ndr, state=state, phone_hash=ph)
+        s.add(conv)
+        s.flush()
+        add_event(s, conv, conv.awb, "NDR_RECEIVED", {"reason": ndr.get("reason_code"), "attempt_no": ndr.get("attempt_no"),
+                                                       "source": source})
+        if is_opted_out(s, tenant, ph) or (ndr.get("opted_out") is True):
+            conv.status = "opted_out"
+            conv.state = {**state, "stage": "opted_out"}
+            add_event(s, conv, conv.awb, "SKIPPED_OPTED_OUT", {})
+            return conv, []
+        msgs = opening_messages(ndr, state, brand, datetime.now(timezone.utc))
+        _store_messages(s, conv, "agent", msgs)
+        conv.status = "in_progress"
+        return conv, msgs
+
+
+def handle_customer_message(conv_id: str, text: str, api_key: str | None = None) -> list[str]:
+    text = (text or "").strip()
+    if not text:
+        return []
+    with _lock(conv_id):
+        with session_scope() as s:
+            conv = s.get(Conversation, conv_id)
+            if conv is None:
+                raise KeyError(conv_id)
+            now = utcnow()
+            s.add(Message(conversation_id=conv.id, sender="customer", text=text, created_at=now))
+            conv.last_customer_at = now
+            add_event(s, conv, conv.awb, "MESSAGE_RECEIVED", {"chars": len(text)})
+            if conv.status == "human":
+                return []  # an ops agent has taken over
+            key = api_key or _key_for(conv)
+            if not key:
+                add_event(s, conv, conv.awb, "ERROR", {"error": "no TMS key for tenant"})
+                return []
+            brand = brands.get(conv.brand)
+            state = copy.deepcopy(conv.state or {})
+            ctx = LedgerCtx(client_for(key), conv, s)
+            result = Engine(conv.ndr, state, brand, ctx).handle(text)
+            for etype, detail in result.events:
+                if etype not in ("NLU",):
+                    add_event(s, conv, conv.awb, etype, detail)
+            conv.state = state
+            conv.language = state.get("lang", conv.language)
+            if result.status:
+                _set_status(s, conv, result.status, state)
+            if state.get("outcome") and state["outcome"] != conv.outcome:
+                conv.outcome = state["outcome"]
+                add_event(s, conv, conv.awb, "OUTCOME_CAPTURED", {"action": state["outcome"].get("action")})
+            if result.status == "opted_out" and conv.phone_hash:
+                if not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
+                    s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
+            _store_messages(s, conv, "agent", result.replies)
+            return result.replies
+
+
+def _set_status(s, conv: Conversation, status: str, state: dict) -> None:
+    if status == conv.status:
+        return
+    add_event(s, conv, conv.awb, "STATUS", {"from": conv.status, "to": status})
+    conv.status = status
+    if status in ("resolved", "opted_out", "closed_abuse") and not conv.resolved_at:
+        conv.resolved_at = utcnow()
+    if status == "needs_ops":
+        add_event(s, conv, conv.awb, "HANDOFF", {"reason": "agent handed to ops"})
+
+
+# Keys are kept in memory only; eval conversations carry their own key.
+_tenant_keys: dict[str, str] = {}
+
+
+def remember_key(api_key: str) -> None:
+    _tenant_keys[tenant_of(api_key)] = api_key
+
+
+def _key_for(conv: Conversation) -> str | None:
+    if conv.tenant in _tenant_keys:
+        return _tenant_keys[conv.tenant]
+    if settings.tms_api_key and tenant_of(settings.tms_api_key) == conv.tenant:
+        return settings.tms_api_key
+    return None
+
+
+# ---------------------------------------------------------------------------
+# Ops actions
+# ---------------------------------------------------------------------------
+def takeover(conv_id: str, agent: str) -> None:
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        conv.handled_by = agent
+        add_event(s, conv, conv.awb, "HUMAN_TAKEOVER", {"agent": agent, "previous": conv.status})
+        conv.state = {**(conv.state or {}), "status_before_takeover": conv.status}
+        conv.status = "human"
+
+
+def release(conv_id: str) -> None:
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        state = dict(conv.state or {})
+        prev = state.pop("status_before_takeover", "in_progress")
+        if state.get("stage") == "handoff":
+            state["stage"] = "collect"
+            prev = "in_progress"
+        conv.state = state
+        conv.status = prev
+        add_event(s, conv, conv.awb, "HUMAN_RELEASED", {"agent": conv.handled_by, "status": prev})
+        conv.handled_by = None
+
+
+def ops_message(conv_id: str, agent: str, text: str) -> None:
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv.status == "opted_out":
+            raise PermissionError("customer opted out")
+        _store_messages(s, conv, "ops", [text])
+        add_event(s, conv, conv.awb, "OPS_MESSAGE", {"agent": agent})
+
+
+def ops_resolve(conv_id: str, agent: str, note: str = "") -> None:
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        _set_status(s, conv, "resolved", conv.state or {})
+        conv.outcome = conv.outcome or {"action": "resolved_by_ops", "note": note}
+        add_event(s, conv, conv.awb, "RESOLVED_BY_OPS", {"agent": agent, "note": note[:200]})
+
+
+# ---------------------------------------------------------------------------
+# Background work: reminders and polling
+# ---------------------------------------------------------------------------
+def reminder_tick(now: datetime | None = None) -> int:
+    now = now or utcnow()
+    sent = 0
+    remind_before = now - timedelta(seconds=settings.reminder_after_s)
+    handoff_before = now - timedelta(seconds=settings.handoff_after_s)
+    with session_scope() as s:
+        convs = s.query(Conversation).filter(Conversation.status.in_(["in_progress", "new"])).all()
+        for conv in convs:
+            last_agent = _aware(conv.last_agent_at)
+            last_cust = _aware(conv.last_customer_at)
+            waiting = last_agent and (not last_cust or last_cust < last_agent)
+            if not waiting:
+                continue
+            state = dict(conv.state or {})
+            if state.get("stage") in ("opted_out", "closed", "done", "handoff"):
+                continue
+            if not conv.reminder_sent_at and last_agent < remind_before:
+                msg = reminder_message(conv.ndr, state, brands.get(conv.brand))
+                state["reminders_sent"] = 1
+                conv.state = state
+                conv.reminder_sent_at = now
+                _store_messages(s, conv, "agent", [msg])
+                add_event(s, conv, conv.awb, "REMINDER_SENT", {})
+                sent += 1
+            elif conv.reminder_sent_at and _aware(conv.reminder_sent_at) < handoff_before and \
+                    (not last_cust or last_cust < _aware(conv.reminder_sent_at)):
+                state["stage"] = "handoff"
+                conv.state = state
+                conv.status = "needs_ops"
+                add_event(s, conv, conv.awb, "HANDOFF", {"reason": "no reply after one reminder"})
+    return sent
+
+
+def _aware(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def poll_once(api_key: str, max_new: int | None = None) -> int:
+    """Walks the paginated NDR feed and starts a conversation for each new NDR."""
+    tenant = tenant_of(api_key)
+    remember_key(api_key)
+    client = client_for(api_key)
+    started = 0
+    limit = max_new or settings.poll_max_new_per_cycle
+    for ndr in client.iter_ndrs("open"):
+        with session_scope() as s:
+            if s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
+                continue
+            s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))
+        start_conversation(ndr, api_key, source="poller")
+        started += 1
+        if started >= limit:
+            break
+    return started
+
+
+def ingest_webhook(api_key: str, payload: dict) -> bool:
+    ndr = payload.get("data") or payload.get("ndr") or payload
+    if not isinstance(ndr, dict) or not ndr.get("awb"):
+        return False
+    tenant = tenant_of(api_key)
+    with session_scope() as s:
+        if ndr.get("ndr_id") and s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
+            return False
+        if ndr.get("ndr_id"):
+            s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))
+    if not ndr.get("customer"):
+        fetched = client_for(api_key).get_ndr(ndr["awb"])
+        if not fetched:
+            return False
+        ndr = fetched
+    start_conversation(ndr, api_key, source="webhook")
+    return True

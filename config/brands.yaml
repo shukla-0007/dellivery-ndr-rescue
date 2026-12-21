@@ -1,0 +1,33 @@
+# Per-brand configuration (G2). Anything not listed falls back to "default".
+# allowed_actions: reattempt | address_update | prepaid | rto
+# languages: en | hinglish | hi | ta (replies fall back to English otherwise)
+# tone: friendly | formal
+default:
+  tone: friendly
+  allowed_actions: [reattempt, address_update, prepaid, rto]
+  languages: [en, hinglish, hi, ta]
+  ops_contact: "1800-123-4567"
+
+Wakefit:
+  tone: formal
+Lenskart Lite:
+  tone: formal
+Bombay Shaving Co:
+  tone: friendly
+boAt:
+  tone: friendly
+Mamaearth:
+  tone: friendly
+Plum:
+  tone: friendly
+Sugar Cosmetics:
+  tone: friendly
+Snitch:
+  tone: friendly
+Bewakoof:
+  tone: friendly
+The Souled Store:
+  tone: friendly
+# Example of a brand that does not allow switching COD to prepaid:
+# SomeBrand:
+#   allowed_actions: [reattempt, address_update, rto]

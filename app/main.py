@@ -1,0 +1,318 @@
+"""HTTP API: eval hooks, customer web chat, ops console, TMS webhook."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel
+
+from . import orchestrator as orch
+from .config import settings
+from .db import Conversation, Message, TimelineEvent, init_db, session_scope
+from .metrics import compute as compute_metrics
+from .safety import install_log_masking
+from .tms.client import TMSError
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+install_log_masking()
+log = logging.getLogger("app")
+
+STATIC = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    if settings.tms_api_key:
+        orch.remember_key(settings.tms_api_key)
+    if settings.scheduler_enabled or settings.poller_enabled:
+        threading.Thread(target=_background_loop, daemon=True, name="background").start()
+    yield
+
+
+app = FastAPI(title="Dellivery NDR Rescue", version="1.0", lifespan=lifespan)
+
+
+def _background_loop() -> None:
+    last_poll = 0.0
+    while True:
+        try:
+            if settings.scheduler_enabled:
+                orch.reminder_tick()
+            if settings.poller_enabled and settings.tms_api_key and time.time() - last_poll > settings.poll_interval_s:
+                last_poll = time.time()
+                n = orch.poll_once(settings.tms_api_key)
+                if n:
+                    log.info("poller started %d conversations", n)
+        except Exception as exc:  # keep the loop alive
+            log.warning("background loop error: %s", exc)
+        time.sleep(15)
+
+
+# ---------------------------------------------------------------------------
+# Eval hooks (exact contract, enabled with EVAL_HOOKS_ENABLED=true)
+# ---------------------------------------------------------------------------
+class EvalStart(BaseModel):
+    awb: str
+    tms_api_key: str
+
+
+class TextIn(BaseModel):
+    text: str
+
+
+def _eval_enabled() -> None:
+    if not settings.eval_hooks_enabled:
+        raise HTTPException(404, "Not Found")
+
+
+@app.post("/api/eval/conversations", dependencies=[Depends(_eval_enabled)])
+def eval_start(body: EvalStart):
+    orch.remember_key(body.tms_api_key)
+    try:
+        ndr = orch.client_for(body.tms_api_key).get_ndr(body.awb)
+    except TMSError as exc:
+        raise HTTPException(502, f"TMS error: {exc}")
+    if not ndr:
+        raise HTTPException(404, "No NDR for that AWB")
+    conv, msgs = orch.start_conversation(ndr, body.tms_api_key, source="eval")
+    return {"conversation_id": conv.id, "messages": [{"text": m} for m in msgs]}
+
+
+@app.post("/api/eval/conversations/{conv_id}/messages", dependencies=[Depends(_eval_enabled)])
+def eval_message(conv_id: str, body: TextIn):
+    try:
+        replies = orch.handle_customer_message(conv_id, body.text)
+    except KeyError:
+        raise HTTPException(404, "Unknown conversation")
+    return {"messages": [{"text": r} for r in replies]}
+
+
+# ---------------------------------------------------------------------------
+# Customer web chat (WhatsApp-style)
+# ---------------------------------------------------------------------------
+def _messages(conv_id: str, after: int = 0) -> list[dict]:
+    with session_scope() as s:
+        rows = (s.query(Message).filter(Message.conversation_id == conv_id, Message.id > after)
+                .order_by(Message.id).all())
+        return [{"id": m.id, "sender": m.sender, "text": m.text, "at": m.created_at.isoformat()} for m in rows]
+
+
+@app.get("/chat/{conv_id}", response_class=HTMLResponse)
+def chat_page(conv_id: str):
+    return FileResponse(STATIC / "chat.html")
+
+
+@app.get("/api/chat/{conv_id}")
+def chat_info(conv_id: str):
+    with session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if not conv:
+            raise HTTPException(404, "Unknown conversation")
+        return {"brand": conv.brand, "status": conv.status, "language": conv.language,
+                "messages": _messages(conv_id)}
+
+
+@app.get("/api/chat/{conv_id}/messages")
+def chat_messages(conv_id: str, after: int = 0):
+    return {"messages": _messages(conv_id, after)}
+
+
+@app.post("/api/chat/{conv_id}/messages")
+def chat_send(conv_id: str, body: TextIn):
+    try:
+        orch.handle_customer_message(conv_id, body.text[:1000])
+    except KeyError:
+        raise HTTPException(404, "Unknown conversation")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Ops console API
+# ---------------------------------------------------------------------------
+def ops_auth(x_ops_token: str | None = Header(default=None), token: str | None = Query(default=None)) -> None:
+    if settings.ops_token and settings.ops_token not in (x_ops_token, token):
+        raise HTTPException(401, "Ops token required")
+
+
+def _mask_phone(p: str | None) -> str:
+    return ("******" + p[-4:]) if p and len(p) >= 4 else ""
+
+
+def _conv_summary(c: Conversation) -> dict:
+    cust = (c.ndr or {}).get("customer") or {}
+    return {
+        "id": c.id, "awb": c.awb, "brand": c.brand, "reason_code": c.reason_code, "language": c.language,
+        "status": c.status, "stage": (c.state or {}).get("stage"), "outcome": c.outcome, "source": c.source,
+        "customer": (cust.get("name") or "").split(" ")[0], "phone": _mask_phone(cust.get("phone")),
+        "city": ((c.ndr or {}).get("address") or {}).get("city"), "handled_by": c.handled_by,
+        "created_at": c.created_at.isoformat() if c.created_at else None,
+        "last_customer_at": c.last_customer_at.isoformat() if c.last_customer_at else None,
+        "resolved_at": c.resolved_at.isoformat() if c.resolved_at else None,
+    }
+
+
+@app.get("/api/ops/conversations", dependencies=[Depends(ops_auth)])
+def ops_list(status: str | None = None, reason_code: str | None = None, brand: str | None = None,
+             language: str | None = None, source: str | None = None, q: str | None = None,
+             limit: int = 100, offset: int = 0):
+    with session_scope() as s:
+        query = s.query(Conversation)
+        if status:
+            query = query.filter(Conversation.status.in_(status.split(",")))
+        if reason_code:
+            query = query.filter(Conversation.reason_code == reason_code)
+        if brand:
+            query = query.filter(Conversation.brand == brand)
+        if language:
+            query = query.filter(Conversation.language == language)
+        if source:
+            query = query.filter(Conversation.source == source)
+        if q:
+            query = query.filter(Conversation.awb.ilike(f"%{q}%"))
+        total = query.count()
+        rows = query.order_by(Conversation.created_at.desc()).offset(offset).limit(min(limit, 500)).all()
+        return {"total": total, "items": [_conv_summary(c) for c in rows]}
+
+
+@app.get("/api/ops/conversations/{conv_id}", dependencies=[Depends(ops_auth)])
+def ops_detail(conv_id: str):
+    with session_scope() as s:
+        c = s.get(Conversation, conv_id)
+        if not c:
+            raise HTTPException(404, "Unknown conversation")
+        ndr = dict(c.ndr or {})
+        cust = dict(ndr.get("customer") or {})
+        cust["phone"] = _mask_phone(cust.get("phone"))
+        ndr["customer"] = cust
+        events = (s.query(TimelineEvent).filter(TimelineEvent.awb == c.awb, TimelineEvent.tenant == c.tenant)
+                  .order_by(TimelineEvent.id).all())
+        return {**_conv_summary(c), "ndr": ndr, "state": c.state, "messages": _messages(conv_id),
+                "timeline": [{"at": e.at.isoformat(), "type": e.type, "detail": e.detail,
+                              "conversation_id": e.conversation_id} for e in events]}
+
+
+@app.get("/api/ops/shipments/{awb}/tms", dependencies=[Depends(ops_auth)])
+def ops_tms_shipment(awb: str):
+    if not settings.tms_api_key:
+        raise HTTPException(400, "TMS_API_KEY not configured")
+    try:
+        return orch.client_for(settings.tms_api_key).get_shipment(awb)
+    except TMSError as exc:
+        raise HTTPException(502, str(exc))
+
+
+class AgentIn(BaseModel):
+    agent: str = "ops"
+    text: str | None = None
+    note: str | None = None
+
+
+@app.post("/api/ops/conversations/{conv_id}/takeover", dependencies=[Depends(ops_auth)])
+def ops_takeover(conv_id: str, body: AgentIn):
+    orch.takeover(conv_id, body.agent)
+    return {"ok": True}
+
+
+@app.post("/api/ops/conversations/{conv_id}/release", dependencies=[Depends(ops_auth)])
+def ops_release(conv_id: str):
+    orch.release(conv_id)
+    return {"ok": True}
+
+
+@app.post("/api/ops/conversations/{conv_id}/messages", dependencies=[Depends(ops_auth)])
+def ops_send(conv_id: str, body: AgentIn):
+    if not body.text:
+        raise HTTPException(400, "text required")
+    try:
+        orch.ops_message(conv_id, body.agent, body.text[:1000])
+    except PermissionError as exc:
+        raise HTTPException(409, str(exc))
+    return {"ok": True}
+
+
+@app.post("/api/ops/conversations/{conv_id}/resolve", dependencies=[Depends(ops_auth)])
+def ops_resolve(conv_id: str, body: AgentIn):
+    orch.ops_resolve(conv_id, body.agent, body.note or "")
+    return {"ok": True}
+
+
+@app.get("/api/ops/metrics", dependencies=[Depends(ops_auth)])
+def ops_metrics(brand: str | None = None, reason_code: str | None = None, language: str | None = None,
+                source: str | None = None):
+    return compute_metrics({"brand": brand, "reason_code": reason_code, "language": language, "source": source})
+
+
+class DemoIn(BaseModel):
+    reason_code: str = "CUSTOMER_NOT_REACHABLE"
+    language: str = "en"
+    customer_name: str = "Demo Customer"
+    awb: str | None = None
+
+
+@app.post("/api/ops/demo", dependencies=[Depends(ops_auth)])
+def ops_demo(body: DemoIn):
+    """Creates a fresh sandbox NDR (or uses an AWB) and starts a conversation for it."""
+    if not settings.tms_api_key:
+        raise HTTPException(400, "TMS_API_KEY not configured")
+    client = orch.client_for(settings.tms_api_key)
+    try:
+        if body.awb:
+            ndr = client.get_ndr(body.awb)
+        else:
+            created = client.create_sandbox_ndr(body.reason_code, body.language, body.customer_name)
+            awb = created.get("awb") or (created.get("data") or {}).get("awb")
+            ndr = created if created.get("customer") else client.get_ndr(awb)
+    except TMSError as exc:
+        raise HTTPException(502, str(exc))
+    if not ndr:
+        raise HTTPException(404, "NDR not found")
+    conv, _ = orch.start_conversation(ndr, settings.tms_api_key, source="manual")
+    return {"conversation_id": conv.id, "chat_url": f"/chat/{conv.id}"}
+
+
+@app.post("/api/ops/poll", dependencies=[Depends(ops_auth)])
+def ops_poll(max_new: int = 20):
+    if not settings.tms_api_key:
+        raise HTTPException(400, "TMS_API_KEY not configured")
+    return {"started": orch.poll_once(settings.tms_api_key, max_new)}
+
+
+@app.get("/api/ops/config", dependencies=[Depends(ops_auth)])
+def ops_config():
+    return {"brands": orch.brands.all(), "llm_provider": settings.llm_provider,
+            "eval_hooks": settings.eval_hooks_enabled, "poller": settings.poller_enabled,
+            "reminder_after_s": settings.reminder_after_s, "handoff_after_s": settings.handoff_after_s}
+
+
+# ---------------------------------------------------------------------------
+# TMS webhook (fast path; polling is the source of truth)
+# ---------------------------------------------------------------------------
+@app.post("/api/webhooks/tms")
+async def tms_webhook(request: Request):
+    if not settings.tms_api_key:
+        return JSONResponse({"ok": False, "error": "no key"}, status_code=400)
+    payload = await request.json()
+    ok = await __import__("anyio").to_thread.run_sync(orch.ingest_webhook, settings.tms_api_key, payload)
+    return {"ok": ok}
+
+
+# ---------------------------------------------------------------------------
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse("/ops")
+
+
+@app.get("/ops", response_class=HTMLResponse, include_in_schema=False)
+def ops_page():
+    return FileResponse(STATIC / "ops.html")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "eval_hooks": settings.eval_hooks_enabled, "llm": settings.llm_provider}
