@@ -193,7 +193,17 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
             conv.last_customer_at = now
             add_event(s, conv, conv.awb, "MESSAGE_RECEIVED", {"chars": len(text)})
             if conv.status == "human":
-                return []  # an ops agent has taken over
+                # an ops agent has taken over, but STOP is the customer's right whoever is talking: opt out now
+                if not understand(text, conv.language or "en").has("stop"):
+                    return []
+                key = api_key or _key_for(conv)
+                if key:
+                    add_event(s, conv, conv.awb, "STOP_DURING_TAKEOVER", {"agent": conv.handled_by})
+                    return _run_engine(s, conv, key, text)
+                if conv.phone_hash and not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
+                    s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
+                conv.status = "opted_out"
+                return []
             key = api_key or _key_for(conv)
             if not key:
                 add_event(s, conv, conv.awb, "ERROR", {"error": "no TMS key for tenant"})
