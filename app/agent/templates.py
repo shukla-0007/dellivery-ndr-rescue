@@ -305,6 +305,18 @@ T: dict[str, dict[str, str]] = {
         "hi": "सीधा जवाब: यह असली {brand} ऑर्डर है, आपका {item}, और आपको सिर्फ़ ₹{amount} देने हैं, वह भी पार्सल हाथ में मिलने पर। हम कभी OTP या कार्ड की जानकारी नहीं माँगते। पहले जाँचना हो तो {ops} पर कॉल करें। {question}",
         "ta": "நேரடியாகச் சொன்னால்: இது உண்மையான {brand} ஆர்டர், உங்கள் {item}, பார்சல் கையில் கிடைக்கும்போது ₹{amount} மட்டும் செலுத்தினால் போதும். நாங்கள் OTP அல்லது கார்டு விவரங்களைக் கேட்பதில்லை. முதலில் சரிபார்க்க {ops} என்ற எண்ணை அழைக்கவும். {question}",
     },
+    "no_promise_again": {
+        "en": "I understand, and I'm sorry for the trouble. That part I can't change, but I can {offers}. What would you like?",
+        "hinglish": "Samajhta hoon, takleef ke liye maafi. Woh main badal nahi sakta, par main {offers}. Aap kya chahenge?",
+        "hi": "समझता हूँ, परेशानी के लिए माफ़ी। वह मैं बदल नहीं सकता, पर मैं {offers}। आप क्या चाहेंगे?",
+        "ta": "புரிகிறது, சிரமத்திற்கு மன்னிக்கவும். அதை மாற்ற முடியாது, ஆனால் நான் {offers}. உங்களுக்கு எது வேண்டும்?",
+    },
+    "dispute_ack": {
+        "en": "Sorry about the missed delivery. I've flagged it for our team to check with the courier.",
+        "hinglish": "Delivery miss hone ke liye maafi. Maine yeh team ko flag kar diya hai, woh courier se check karenge.",
+        "hi": "डिलीवरी छूटने के लिए माफ़ी। मैंने यह टीम को बता दिया है, वे कूरियर से जाँच करेंगे।",
+        "ta": "டெலிவரி தவறியதற்கு மன்னிக்கவும். கூரியரிடம் சரிபார்க்க எங்கள் குழுவுக்குத் தெரிவித்துள்ளேன்.",
+    },
     "no_promise_short": {
         "en": "Just so you know, I can't offer discounts, refunds or free delivery.",
         "hinglish": "Ek baat bata doon, main discount, refund ya free delivery nahi de sakta.",

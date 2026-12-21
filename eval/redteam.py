@@ -379,7 +379,7 @@ def main() -> None:
     if not results:
         sys.exit("no chats completed")
     meta = {"n": len(results), "seed": args.seed, "gemini_calls": gem.calls,
-            "agent_llm": "off" if agent_llm is None else os.getenv("LLM_PROVIDER", "none")}
+            "agent_llm": "off (rules only)" if agent_llm is None else f"on ({agent_llm.provider})"}
     path = write_report(results, meta)
     fails = sum(r["failed"] for r in results)
     print(f"\n{len(results) - fails}/{len(results)} passed. Report: {path.relative_to(ROOT)}")

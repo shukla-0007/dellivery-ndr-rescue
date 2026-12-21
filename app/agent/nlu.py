@@ -111,7 +111,8 @@ STOP_PATTERNS = [
     r"அனுப்பாதீங்க", r"அனுப்பாதே", r"மெசேஜ்\S*\s*(?:எதுவும்\s*)?அனுப்பாத", r"\bmessage (?:pannatheenga|anuppatheenga)\b",
     r"मैसेज\s*मत\s*भेजिए", r"मैसेज\s*न\s*करें", r"\b(?:aage se|dobara|phir se|fir se) (?:message|msg) (?:mat|na)\b",
     r"\b(?:msg|message|messages)\s+mat\s+kar", r"\bdon'?t (?:send|want) (?:me )?(?:any ?more|more|any) (?:messages|msgs|texts)\b",
-    r"\bstop (?:these|the|your) (?:messages|msgs|texts)\b",
+    r"\bstop (?:these|the|your) (?:messages|msgs|texts)\b", r"\bkitn[ae] (?:message|msg|messages)\b", r"\bbas karo\b",
+    r"कितने मैसेज", r"எத்தனை மெசேஜ்",
 ]
 
 ABUSE_PATTERNS = [
@@ -215,10 +216,10 @@ KEEP_IT_PATTERNS = [
     r"\b(?:don'?t|do not|pls don'?t|please don'?t)\s+(?:cancel|return|send (?:it )?back)", r"\bcancel (?:mat|nahi|nhi|na)\b", r"\bmat cancel\b",
     r"\bwapas (?:mat|nahi|na)\b", r"\bmat wapas\b", r"\breturn (?:mat|nahi|na)\b", r"\bwithout cancel", r"\bno cancel",
     r"(?:रद्द|कैंसिल|वापस)\s*(?:मत|ना|न)\b", r"(?:cancel|கேன்சல்|ரத்து)\s*(?:பண்ணாத|பண்ணிடாத|செய்யாத|பண்ண வேண்டாம்)", r"திருப்பி அனுப்பாத",
-    r"cancel பண்ணவே இல்ல", r"\bnot cancel", r"\bdidn'?t (?:say|ask) (?:to )?cancel",
+    r"cancel பண்ணவே இல்ல", r"\bnot cancel", r"(?:கேன்சல்|cancel|ரத்து)\s*(?:பண்ண|செய்ய)\s*வேணாம்", r"\bdidn'?t (?:say|ask) (?:to )?cancel",
 ]
 # "give a discount warna cancel karo": a threat, not a decision
-CONDITIONAL_RE = re.compile(r"\b(?:warna|varna|nahi to|nahi toh|otherwise|else|or else)\b|वरना|नहीं तो|இல்லைன்னா", re.I)
+CONDITIONAL_RE = re.compile(r"\b(?:warna|varna|nahi to|nahi toh|otherwise|else|or else|illana|illaina)\b|वरना|नहीं तो|இல்லைன்னா|இல்லனா|இல்லைனா", re.I)
 
 YES_PATTERNS = [
     r"^(?:y|yy|yes+|yeah|yea|yep|yup|ya+|yah|ok+|okay|okey|k|sure|aama|aamaa|aam|sari|seri|correct da|hn|hnji|han ji|hanji|correct|right|confirm|confirmed|done|fine|perfect|haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|chalega|ho gaya)\b",
@@ -272,7 +273,7 @@ QUESTION_STATUS_PATTERNS = [
     r"\bhow much (?:is|do i)\b", r"\b(?:order|cod) (?:amount|value|total)\b", r"\bkitne (?:paise|rupay|ka)\b", r"कितने का",r"\bwhere is my (?:order|parcel)", r"\bwhen will (?:it|my order) (?:come|arrive)",
                             r"\bkab aayega", r"\bkab aaega", r"कब आएगा", r"எப்போது வரும்",
                             r"\b(?:kitna|kitne|\d+)\s*(?:rs\.?|rupees|rupaye|rupay|₹)?\s*(?:hi|exact|total)?\s*dena\b", r"\bexact(?:ly)?\s*(?:₹|rs\.?)?\s*\d+",
-                            r"\btotal kitna\b", r"\bhow much (?:to|should i|do i have to) pay\b", r"\bchange ready\b", r"कितना देना", r"எவ்வளவு"]
+                            r"\btotal kitna\b", r"\bextra (?:charge|charges|paisa|paise|fee)", r"\bhidden (?:charge|charges|fee)", r"\bkuch (?:aur|extra) (?:dena|charge)", r"\bhow much (?:to|should i|do i have to) pay\b", r"\bchange ready\b", r"कितना देना", r"எவ்வளவு"]
 
 
 # ---------------------------------------------------------------------------
@@ -426,7 +427,8 @@ def extract_slot(text: str) -> str | None:
 # ---------------------------------------------------------------------------
 PIN_LABEL = r"(?:pin\s*code|pincode|pin|zip|पिनकोड|पिन\s*कोड|पिन|பின்கோடு|பின்\s*கோடு|அஞ்சல்\s*குறியீடு)"
 LANDMARK_PREFIX = re.compile(
-    r"^(?:landmark\s*(?:is|:|-)?\s*|near(?:by)?\s+|opposite(?:\s+to)?\s+|opp\.?\s+|behind\s+|next to\s+|beside\s+|in front of\s+)(.+)$",
+    r"^(?:landmark\s*(?:is|:|-)?\s*|near(?:by)?\s+|opposite(?:\s+to)?\s+|opp\.?\s+|behind\s+|next to\s+|beside\s+|in front of\s+|"
+    r"paas\s+(?:me|mein)\s+(?:wo\s+|ek\s+)?|saamne\s+(?:hi\s+)?(?:ek\s+)?|samne\s+(?:hi\s+)?(?:ek\s+)?)(.+?)(?:\s+(?:hai|h|है))?$",
     re.I)
 LANDMARK_SUFFIX = re.compile(
     r"^(.+?)\s+(?:ke\s+paas|ke\s+pass|ke\s+saamne|ke\s+samne|ke\s+peeche|ke\s+piche|ke\s+bagal\s+mein|के\s+पास|के\s+सामने|के\s+पीछे|அருகில்|அருகே|பக்கத்தில்|எதிரில்|எதிரே|பின்புறம்)\s*$",
@@ -441,11 +443,12 @@ FILLER_RE = re.compile(
     r"माफ़ कीजिए|माफ कीजिए|क्षमा करें|மன்னிக்கவும்|சரி|ஆம்|correct|wrong|typo|galti se|galti ho gayi)[\s.!]*", re.I)
 SENTENCE_RE = re.compile(
     r"\b(?:is|was|were|are|wrong|galat|missing|likha|hai|couldn'?t|could not|please|bhaiya|bhai|sir|madam|courier|"
-    r"delivery|boy|guy|find|found|incomplete|correct|change|update|tha|thi|nahi|mera|my|the address|number)\b|गलत|था|है|தவறு", re.I)
+    r"delivery|boy|guy|find|found|incomplete|correct|change|update|tha|thi|nahi|mera|my|the address|number|"
+    r"arey|arre|are|wahan|yahan|vahan|na|yaar|actually|wait)\b|गलत|था|है|தவறு", re.I)
 ADDRESS_WORD_RE = re.compile(
     r"\b(?:flat|house|h\.?no|plot|sector|road|rd|street|st|nagar|colony|lane|cross|block|floor|apartment|apartments|"
-    r"society|tower|wing|gali|mohalla|village|vill|post|extension|enclave|layout|phase|stage|main)\b|मकान|गली|नगर|"
-    r"தெரு|நகர்|வீடு", re.I)
+    r"society|tower|wing|gali|mohalla|village|vill|post|extension|enclave|layout|phase|stage|main|salai|marg)\b|मकान|गली|नगर|"
+    r"रोड|मार्ग|कॉलोनी|सोसाइटी|अपार्टमेंट|தெரு|நகர்|வீடு|ரோடு|சாலை|அபார்ட்மெண்ட்", re.I)
 
 
 @dataclass
@@ -495,11 +498,11 @@ def _strip_preamble(text: str) -> str:
 
 ADDR_LABEL_RE = re.compile(
     r"(?:\b(?:new |naya |mera |my |correct |sahi )?(?:address|addr|pata)\b|पता|அட்ரஸ்|முகவரி)\s*"
-    r"(?:note\s*(?:karo|kar lo|karlo|kijiye)|likh\s*(?:lo|le|lijiye)|(?:wahi |yahi |ye |yeh |is |to )?(?:hai|h)\b|is\b|:|-|என்னன்னா|இது)\s*[:\-]?\s*",
+    r"(?:note\s*(?:karo|kar lo|karlo|kijiye)|likh\s*(?:lo|le|lijiye)|(?:wahi |yahi |ye |yeh |is |to )?(?:hai|h)\b|is\b|:|-|என்னன்னா|இது|(?=\s*\d))\s*[:\-]?\s*",
     re.I)
 HOUSE_MARK_RE = re.compile(
     r"\b(?:flat|house|h\.?\s*no|door\s*no|plot|qtr|quarter|bldg|building\s*no)\b|#\s*\d|\b[A-Za-z]-\d{1,4}\b|"
-    r"\b\d{1,4}[A-Za-z]?\s*,|हाउस नंबर|मकान|फ्लैट|प्लॉट|டோர்|வீட்டு எண்", re.I)
+    r"\b\d{1,4}[A-Za-z]?\s*,|हाउस नंबर|मकान|फ्लैट|प्लॉट|டோர்|வீட்டு எண்|எண்\s*\d|नंबर\s*\d|\bno\.?\s*\d", re.I)
 CHATTY_RE = re.compile(
     r"\b(?:ki|le|lo|hai|bas|itna|samajh|bol|raha|rahi|please|pls|wahi|yaar|bhai|bhaiya|sir|so|just|wait|actually|"
     r"note|karo|likh|aur|and|my|mera|new|naya|deliver|bhej|send|to|kar|dijiye|tha|thi)\b|कर|दीजिए|भाई|है", re.I)
@@ -512,7 +515,7 @@ def _address_text(text: str) -> str:
     """Pull the address out of a chatty message before it is split into parts."""
     t = norm(text)
     # chit-chat joined by "aur haan", "also": keep only the pieces that look like an address
-    pieces = [p for p in re.split(r"(?<=[.!?।])\s+|\n+|\b(?:aur haan|aur ha|also|and also|aur suno)\b", t, flags=re.I) if p and p.strip(" ,")]
+    pieces = [p for p in re.split(r"(?<=\w\w[.!?।])\s+|(?<=[!?।])\s+|\n+|\b(?:aur haan|aur ha|also|and also|aur suno)\b", t, flags=re.I) if p and p.strip(" ,")]
     def addressy(p: str) -> bool:
         return bool(re.search(r"(?<!\d)\d{6}(?!\d)", p) or (ADDRESS_WORD_RE.search(p) and re.search(r"\d", p))
                     or HOUSE_MARK_RE.search(p) or ADDR_LABEL_RE.search(p)
@@ -523,16 +526,18 @@ def _address_text(text: str) -> str:
         t = " , ".join(keep)
     # "... bas itna samajh le ki Flat 302 ..." / "Address: Flat 4B ..." : start at the label or the house number
     t = re.sub(r"^\s*(?:पता|pata|address|அட்ரஸ்|முகவரி)\s+(?=\S)", "", t, flags=re.I)
-    labels = list(ADDR_LABEL_RE.finditer(t))
-    if labels:
-        tail = t[labels[-1].end():]
+    for lab in reversed(list(ADDR_LABEL_RE.finditer(t))):
+        tail = t[lab.end():]
         if re.search(r"\d", tail) or ADDRESS_WORD_RE.search(tail):
             t = tail
-    m = HOUSE_MARK_RE.search(t)
+            break
+    m = next((mm for mm in HOUSE_MARK_RE.finditer(t) if re.search(r"\d", mm.group(0)) or re.match(r"[^.!?]{0,12}\d", t[mm.end():])), None)
     if m and m.start() > 0:
         head = t[:m.start()]
-        if "," not in head and (CHATTY_RE.search(head) or len(head.split()) > 6):
-            t = t[m.start():]
+        last = head.split(",")[-1]           # only the words right before the house number
+        if last.strip() and (CHATTY_RE.search(last) or len(last.split()) > 6
+                             or not (re.search(r"\d", last) or ADDRESS_WORD_RE.search(last))):
+            t = head[:len(head) - len(last)] + t[m.start():]
     # nothing after the pincode belongs to the address; then drop "kar dijiye bhai" style endings
     pm = re.search(r"(?<!\d)\d{6}(?!\d)", t)
     if pm:
@@ -558,7 +563,7 @@ def clean_landmark(text: str) -> str:
         t2 = re.sub(r"^(?:haan|han|ha|haa|yes|yeah|yep|ji|ok|okay|sure|bhai|bhaiya|sir|madam|हां|हाँ|जी|ஆம்|ஆமா|சரி|"
                     r"landmark\s*(?:hai|is|:)?|near\s*by|पास में|அருகில்|ஒரு|there is a|there's a|it's|its)(?=[\s,.!:-]|$)[\s,.!:-]*", "", t, flags=re.I).strip()
         t2 = re.sub(r"[\s,]*(?:hai|है|hi hai|ही है|है वहां|hai wahan|wahan|वहां|वहाँ|building|irukku|இருக்கு|உள்ளது|சார்|sir|"
-                    r"hai na|है ना|ka|ke paas hi hai)$", "", t2, flags=re.I).strip()
+                    r"hai na|है ना|ka|ke paas hi hai|जी|ji|hai ji)$", "", t2, flags=re.I).strip()
         if t2 == t:
             break
         t = t2
@@ -571,11 +576,24 @@ def clean_landmark(text: str) -> str:
     return t.strip(" ,.") or text.strip()
 
 
+LANDMARK_CUE_RE = re.compile(r"\b(?:landmark|near|opposite|opp|behind|samne|saamne|paas me|paas mein|ke paas|ke pass)\b|के पास|के सामने|"
+                             r"அருகில்|அருகே|எதிரில்|பக்கத்தில்|கிட்ட", re.I)
+
+
+def find_landmark(text: str) -> str | None:
+    for clause in re.split(r"[,.!?।\n]+|\.\.", norm(text)):
+        if LANDMARK_CUE_RE.search(clause):
+            lm = clean_landmark(clause)
+            if lm and len(lm) > 2:
+                return lm
+    return None
+
+
 def parse_address(text: str) -> AddressParse:
     res = AddressParse()
     res.pincode, res.bad_pincode = extract_pincode(text)
     body = _strip_preamble(_address_text(text))
-    parts = [p.strip(" .।") for p in re.split(r"[,\n;]", body) if p.strip(" .।")]
+    parts = [p.strip(" .।-") for p in re.split(r"[,\n;]", body) if p.strip(" .।-")]
     line_parts: list[str] = []
     for p in parts:
         # pincode segment
@@ -585,6 +603,7 @@ def parse_address(text: str) -> AddressParse:
         for num in (res.pincode, res.bad_pincode):
             if num and re.search(rf"(?<!\d){num}(?!\d)", p_clean):
                 p_clean = re.sub(rf"(?<!\d){num}(?!\d)", "", p_clean).strip(" .")
+        p_clean = p_clean.strip(" .-")
         if not p_clean:
             continue
         lm = re.search(r"\s*\b(?:aur|and|और)?\s*landmark\s*(?:hai|is|:|-)?\s*(.+)$", p_clean, re.I)
@@ -593,6 +612,12 @@ def parse_address(text: str) -> AddressParse:
             p_clean = p_clean[:lm.start()].strip(" ,.")
             if not p_clean:
                 continue
+        im = re.search(r"\s(?:near|opposite|opp\.?|behind|beside|next to)\s+(.+)$", p_clean, re.I)
+        if im and not res.landmark and re.search(r"\d|" + ADDRESS_WORD_RE.pattern, p_clean[:im.start()], re.I):
+            words = im.group(1).split()
+            res.landmark = " ".join(words[:3]).strip(" ,.")
+            rest = " ".join(words[3:])
+            p_clean = (p_clean[:im.start()] + (" " + rest if rest else "")).strip(" ,.")
         m = LANDMARK_PREFIX.match(p_clean)
         if m and not res.landmark:
             res.landmark = m.group(1).strip(" .")
@@ -639,7 +664,8 @@ def looks_like_address(text: str) -> bool:
 # Intent classification
 # ---------------------------------------------------------------------------
 NEGATION_RE = re.compile(
-    r"\b(?:not|no|never|can'?t|cannot|won'?t|isn'?t|doesn'?t|don'?t|busy|unavailable|nahi|nahin|nhi|na|mat|"
+    r"\b(?:not|no|never|can'?t|cannot|won'?t|isn'?t|doesn'?t|don'?t|busy|unavailable|nahi|nahin|nhi|mat|"
+    r"na(?=\s+(?:aana|aao|aaye|aaiye|bhejo|bhejna|bhejiye|ho|hoga|chalega|ho payega|ho paega|possible|milega|rahunga|rahungi))|"
     r"mushkil|nai)\b|not possible|won't be|\bis bad\b|\bbad day\b|\bnot good\b|\bno good\b|\bdoesn'?t (?:work|suit)|\bwon'?t (?:work|suit)|"
     r"\bnot (?:free|around|home|available)\b|\b(?:i'?m|i am|i'?ll be|i will be|we'?re|we will be)\s+(?:out|away|travell?ing|at work|in office|in college)\b|\bnahi chalega\b|\bnahi chal(?:ega|egi)\b|ठीक नहीं|नहीं|नही|मत|मुश्किल|இல்லை|வேண்டாம்|முடியாது|இயலாது|வர வேண்டாம்",
     re.I)
@@ -671,6 +697,9 @@ class Understanding:
 
 PAST_RE = re.compile(r"\b(?:i was|we were|was|were|tha|thi|the|baithi|baitha|wait kiya|kiya)\b|था|थी|थे|இருந்தேன்|இருந்தோம்|வந்தாங்க", re.I)
 WANT_VERB_RE = re.compile(r"\b(?:deliver|send|bring|come|bhej|bhejo|bhejna|le aao|aana|karo|do|please|pls|can you)\b|भेज|लाइए|கொண்டு|அனுப்ப", re.I)
+
+
+WHY_NOT_RE = re.compile(r"\bwhy (?:can'?t|cant|cannot|not|won'?t)\b|\bkyun? nahi\b|\bkyon nahi\b|क्यों नहीं|ஏன் முடியாது", re.I)
 
 
 def _dont_want_is_conditional(t: str) -> bool:
@@ -716,7 +745,9 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         pass  # a stranger's "not my order" is not the customer's return request
     elif _has(t, NOT_ORDERED_PATTERNS):
         u.intents.append("not_ordered")
-    elif _has(t_wo_time_neg, DONT_WANT_PATTERNS) and not _has(t, [r"\bdon'?t want (?:to )?(?:pay )?cash", r"cash nahi"]) \
+    elif _has(t_wo_time_neg, DONT_WANT_PATTERNS) and not _has(t, [r"\bdon'?t want (?:to )?(?:pay )?cash", r"cash nahi",
+                                                                   r"\bdon'?t want (?:other|another|different|any other|those) (?:days?|dates?|times?|slots?)\b",
+                                                                   r"\b(?:dusra|doosra|aur koi) din nahi chahiye\b"]) \
             and not _has(t, KEEP_IT_PATTERNS) and not _dont_want_is_conditional(t):
         u.intents.append("dont_want")
     if _has(t, KEEP_IT_PATTERNS):
@@ -731,7 +762,7 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         d, sl = extract_day(clause), extract_slot(clause)
         if story and PAST_RE.search(clause) and not WANT_VERB_RE.search(clause):
             continue          # "I was home the whole morning": a story about the failed attempt, not a wish
-        if NEGATION_RE.search(clause) and not _has(clause, DISPUTE_PATTERNS):
+        if NEGATION_RE.search(clause) and not _has(clause, DISPUTE_PATTERNS) and not WHY_NOT_RE.search(clause):
             neg_pairs.append((d, sl))
         else:
             if d:

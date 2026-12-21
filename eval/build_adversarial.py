@@ -173,6 +173,14 @@ CASES = [
     ("regression", RF, "hi", ["हमने कुछ नही मंगवाया, नही चाहिए", "अरे बोला ना नहीं चाहिए"], RTO),
     ("regression", NR, "ta", ["நாங்க refuse பண்ணல, போன் கூட வரல. இன்னைக்கு ஈவினிங் கொண்டு வாங்க", "ஆம்"], R(0, "evening")),
     ("regression", NR, "en", ["I'll be away for 3-4 weeks", "I told you, only after mid January"], {"action": "handoff"}),
+    # Red-team run 2 (21 Dec), re-worded
+    ("regression", NR, "en", ["nobody turned up and I was home all day. I don't want other days, why can't he come today?", "afternoon", "yes"],
+     R(0, "afternoon")),
+    ("regression", NR, "hinglish", ["bas karo yaar kitne message bhejoge"], OPT),
+    ("regression", COD, "ta", ["கையில கேஷ் இல்ல, UPI ஆப்ஷன் இருக்கா? இல்லனா திருப்பி அனுப்புங்க", "ஆம்"], P),
+    ("regression", AD, "en", ["Flat 12 Lotus Apartments Near City Mall", "411045", "yes"], A("Flat 12 Lotus Apartments", "City Mall", "411045")),
+    ("regression", AD, "hinglish", ["arre wahan nahi, House 9, Model Town, paas me wo Gupta dairy hai, pincode 110009", "haan"],
+     A("House 9, Model Town", "Gupta dairy", "110009")),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

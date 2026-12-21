@@ -65,7 +65,7 @@ Open http://localhost:8000/ops and press "New demo NDR" to chat as a customer. C
 
 ```bash
 bash scripts/check.sh                                       # everything below, as CI runs it
-pytest -q                                                   # 64 tests: TMS faults, agent flows, guards, ops actions, API hooks
+pytest -q                                                   # 67 tests: TMS faults, agent flows, guards, ops actions, API hooks
 python -m eval.run_eval                                     # 300 sample conversations
 python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
 python -m eval.build_adversarial && python -m eval.build_novel   # regenerate the sets below
@@ -86,6 +86,20 @@ All of these run in GitHub Actions on every push ([.github/workflows/ci.yml](.gi
 | Novel wording v2 (40), written after the review fixes | 33/40 = 82.5% rules only, 36/40 = 90% with Gemini | 40/40 |
 
 Expect roughly 80-90% on wording nobody has seen, higher with an LLM key set. The next blind set should be written by someone else.
+
+**Red team: AI customers try to break it.** Hand-written cases can't cover everything, so `eval/redteam.py` has free Gemini play customers. They cover 20 situations, from "only available in a month" and "my neighbour will take it" to refund demands, a wrong number, mixed requests, typos, rambling stories and STOP in their own words. Each one is run across the 4 languages, every NDR reason and five moods. Every chat then gets two kinds of check. Hard checks in code look for false promises, any message after STOP, a write without a confirmation, double or conflicting writes, bad dates, silence and loops. An AI judge then reads the whole chat and asks whether each reply actually dealt with what the customer said. Failures go into a report (`eval/reports/redteam-<time>.md`), each with its transcript and a ready-made regression case.
+
+```bash
+bash scripts/redteam.sh            # 40 chats, about 25 min on the Gemini free tier (needs LLM_API_KEY in .env)
+bash scripts/redteam.sh --n 10 --only far_date,refund_demand   # a quick focused run
+```
+
+| Run | Chats passed | Hard-check failures |
+|---|---|---|
+| Run 1 (before fixes) | 17/40 (42%) | 0 |
+| Run 2 (new chats, after fixing run 1) | 24/40 (60%) | 0 |
+
+The judge is strict: it fails a chat for asking for a landmark that was already given, or for not acknowledging a complaint. Real rule breaks (a wrong write, a promise, a message after STOP) were zero in both runs. The run-2 failures are fixed too, and every confirmed failure became a reworded `regression` case. Run the red team again with a new `--seed` after each change.
 
 **Cost per rescued shipment.** Every message we send is costed at `INR_PER_MESSAGE` (default ₹0.115, Meta's India utility/service rate from Oct 2026, before GST), plus LLM tokens at `LLM_INR_PER_M_*` (₹0 on the Gemini free tier). On the 300 samples that is 820 messages for 183 rescues, about **₹0.52 per rescued shipment** (all messages counted, including conversations that weren't rescued), well under the ₹10 the client set.
 
