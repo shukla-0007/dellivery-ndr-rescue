@@ -109,6 +109,10 @@ TERMINAL = ("done", "opted_out", "closed")
 # ---------------------------------------------------------------------------
 # Free-tier friendly Gemini client
 # ---------------------------------------------------------------------------
+class DailyQuotaExhausted(RuntimeError):
+    pass
+
+
 class Gemini:
     def __init__(self, key: str, rpm: int):
         self.key, self.gap, self.last, self.lock = key, 60.0 / max(rpm, 1), 0.0, threading.Lock()
@@ -140,7 +144,11 @@ class Gemini:
                     except (KeyError, IndexError, ValueError):
                         break               # malformed answer: retry the whole thing
                 if r.status_code == 429:
-                    break                   # quota: back off, then start again from the first model
+                    if re.search(r"per ?day|PerDay", r.text, re.I) and model == GEMINI_MODELS[-1]:
+                        raise DailyQuotaExhausted("Gemini free daily quota used up; it resets at midnight Pacific time")
+                    if re.search(r"per ?day|PerDay", r.text, re.I):
+                        continue            # this model's day is used up: try the next one
+                    break                   # per-minute quota: back off, then start again from the first model
                 if r.status_code in (404, 400) or r.status_code >= 500:
                     continue                # model gone or overloaded: try the next one
                 raise RuntimeError(f"Gemini {r.status_code}: {r.text[:200]}")
@@ -369,6 +377,9 @@ def main() -> None:
     for i, sc in enumerate(scens, 1):
         try:
             r = run_chat(i, sc, gem, brands, agent_llm, args.max_turns)
+        except (DailyQuotaExhausted, KeyboardInterrupt) as exc:
+            print(f"[{i}/{len(scens)}] stopping early: {exc or 'interrupted'}. Writing the report for the chats done so far.", flush=True)
+            break
         except Exception as exc:  # noqa: BLE001 - one broken chat should not end the run
             print(f"[{i}/{len(scens)}] {sc['situation'][0]} {sc['lang']}: ERROR {exc}", flush=True)
             continue

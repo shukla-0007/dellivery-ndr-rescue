@@ -227,9 +227,39 @@ class Engine:
         self._name_denied(u, text)
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
         u = self._maybe_llm(u, text)
+        self._drop_same_address(u)
         self._route(u, text)
         self._loop_guard()
         return self.r
+
+    def _drop_same_address(self, u: Understanding) -> None:
+        """"Address sahi hai, 12 MG Road" repeats the address on file: it is not a change of address."""
+        cur = self.ndr.get("address") or {}
+        cur_line, cur_pin = _norm_addr(cur.get("line1")), cur.get("pincode")
+        a = u.address
+        if self.s.get("current_address") or not cur_line:
+            return                                 # already changed once in this chat: compare nothing
+        same = False
+        if a and (a.line1 or a.pincode) and (not a.pincode or a.pincode == cur_pin):
+            line = _norm_addr(a.line1)
+            city = _norm_addr(cur.get("city"))
+            same = (not line and u.has("same_address")) or (bool(line) and line.startswith(cur_line)
+                                                            and len(line) - len(cur_line) <= len(city))
+        if u.has("same_address") and (not a or not a.pincode or a.pincode == cur_pin):
+            same = True                            # they say it's the one on file; trust that over a partial retype
+        if not same:
+            return
+        u.address = None
+        u.intents = [i for i in u.intents if i not in ("address", "pincode_only")]
+        if "same_address" not in u.intents:
+            u.intents.append("same_address")
+        d = self.s["draft"]
+        if not self.s.get("pending"):
+            for k in ("line1", "pincode", "landmark", "city"):
+                d.pop(k, None)
+            self.s["asked_landmark"] = False
+            if self.s.get("focus") == "address":
+                self.s["focus"] = "reattempt"
 
     def _name_denied(self, u: Understanding, text: str) -> None:
         """"Main Riya nahi hoon", "I'm not Riya", "மெரா நாம் ரியா நஹி": the person is not our customer."""
@@ -278,7 +308,7 @@ class Engine:
         if self.s["stage"] in ("opted_out", "handoff") or not self._uncertain(u, text):
             return u
         # Hard guardrails: these rule decisions are never overridden by the LLM.
-        if any(u.has(i) for i in ("stop", "abuse", "discount", "address", "pincode_only")):
+        if any(u.has(i) for i in ("stop", "busy_now", "abuse", "discount", "address", "pincode_only")) or u.after_day:
             return u
         llm_u = self.ctx.llm_classify(text, self.s, self.ndr)
         if not llm_u or llm_u.has("unknown"):
@@ -338,7 +368,7 @@ class Engine:
             self.r.events.append(("RESUMED_AFTER_STUCK", {}))
             self.set_stage("collect", "in_progress")
         actionable = any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "not_ordered",
-                                            "dont_want", "want_it", "dispute", "far_date", "human"))
+                                            "dont_want", "want_it", "dispute", "far_date", "human", "busy_now"))
         if u.has("abuse") and not actionable:
             return self._close_abuse()
         if u.has("wrong_number") and not any(u.has(i) for i in ("schedule", "address", "prepaid")):
@@ -353,6 +383,13 @@ class Engine:
             return self._after_done(u)
         if u.has("human"):
             return self._handoff_human()
+        if u.has("busy_now") and not any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid",
+                                                              "dont_want", "not_ordered", "far_date", "yes")):
+            # "abhi mat bhejo, office mein hoon": not an opt-out; leave the door open, say how to stop for good
+            if s["stage"] == "open":
+                self.set_stage("collect", "in_progress")
+            self.say("busy_ack", options=_date_options(self.ctx.now(), self.lang, s.get("excluded_dates")))
+            return self.r
         if s["stage"] == "confirm":
             return self._on_confirm(u, text)
         return self._collect(u, text)
@@ -635,6 +672,12 @@ class Engine:
             s["focus"] = "reattempt"
         if u.has("schedule") or u.has("reject_time") or (u.has("want_it") and s["focus"] in ("reattempt", "refused", "cod")):
             return self._reattempt_flow(u)
+        if u.has("same_address") and not self._has_action(u):
+            s["focus"] = "reattempt"
+            if s.pop("schedule_after_address", None) and (s["draft"].get("date") or s["draft"].get("slot")):
+                return self._reattempt_flow(Understanding(intents=["want_it"]))   # the day they gave earlier
+            self.say("same_address_ok", question=t("q_schedule", self.lang))
+            return self.r
         if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic") and not self._has_action(u):
             # e.g. answer to "any landmark?" without address keywords
             if u.has("yes") and len(text.split()) <= 3 and not s["draft"].get("landmark"):
@@ -798,6 +841,15 @@ class Engine:
                 draft["date"] = d.isoformat()
         if u.slot:
             draft["slot"] = u.slot
+        if u.after_day and not u.day:
+            # "Wednesday tak busy hoon": the first open day after that one
+            ad = D.resolve_day(u.after_day, now)
+            if ad:
+                draft.pop("date", None)
+                later = [d for d in D.allowed_dates(now) if d > ad and d.isoformat() not in s.get("excluded_dates", [])]
+                if not later:
+                    return self._far_date()
+                draft["date"] = later[0].isoformat()
         if u.has("any_day") and not draft.get("date"):
             first = self._first_open_day(now)
             if first:
@@ -936,7 +988,11 @@ class Engine:
             self.say("ask_missing_line1")
             return self.r
         if not d.get("pincode"):
-            self.say("ask_missing_pincode")
+            if self.prev_asked == "pincode":
+                self.say("ask_missing_pincode_again")   # don't repeat the same line; offer the way out
+            else:
+                self.say("ask_missing_pincode")
+            self.s["asked"] = "pincode"
             return self.r
         if not d.get("landmark"):
             found = find_landmark(text) if text else None
