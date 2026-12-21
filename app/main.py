@@ -221,8 +221,8 @@ def ops_takeover(conv_id: str, body: AgentIn):
 
 @app.post("/api/ops/conversations/{conv_id}/release", dependencies=[Depends(ops_auth)])
 def ops_release(conv_id: str):
-    orch.release(conv_id)
-    return {"ok": True}
+    replies = orch.release(conv_id)
+    return {"ok": True, "messages": [{"text": r} for r in replies]}
 
 
 @app.post("/api/ops/conversations/{conv_id}/messages", dependencies=[Depends(ops_auth)])

@@ -18,13 +18,13 @@ DEVANAGARI_RE = re.compile(r"[\u0900-\u097F]")
 
 HINGLISH_WORDS = {
     "hai", "hain", "nahi", "nahin", "nhi", "haan", "han", "haa", "ha", "kal", "parso", "parson", "parsoo",
-    "subah", "subha", "shaam", "sham", "dopahar", "dopehar", "karo", "kar", "kardo", "do", "dena", "bhej",
-    "bhejo", "bhejna", "theek", "thik", "sahi", "galat", "mera", "meri", "mujhe", "main", "mai", "hoon",
+    "subah", "subha", "shaam", "sham", "dopahar", "dopehar", "karo", "kar", "kardo", "dena", "bhej",
+    "bhejo", "bhejna", "theek", "thik", "sahi", "galat", "mera", "meri", "mujhe", "mai", "hoon",
     "hu", "tha", "thi", "ghar", "pe", "par", "aaj", "abhi", "chahiye", "chaiye", "jao", "jaao", "aa",
     "aana", "aaiye", "bhaiya", "bhai", "kya", "kyun", "kyu", "kaun", "kab", "ke", "ki", "ka", "paas",
-    "wapas", "lunga", "lungi", "lena", "toh", "to", "phir", "pehle", "kaha", "kahan", "batao", "accha",
-    "acha", "band", "bilkul", "ji", "yaar", "paisa", "paise", "nakad", "sakta", "sakti", "hoga", "wala",
-    "waala", "kiya", "kiye", "mat", "baar", "bekaar", "pagal", "dimaag", "khao", "ab", "le", "jaiye",
+    "wapas", "lunga", "lungi", "lena", "toh", "phir", "pehle", "kaha", "kahan", "batao", "accha",
+    "acha", "bilkul", "ji", "yaar", "paisa", "paise", "nakad", "sakta", "sakti", "hoga", "wala",
+    "waala", "kiya", "kiye", "baar", "bekaar", "pagal", "dimaag", "khao", "ab", "le", "jaiye",
 }
 EN_WORDS = {"the", "is", "it", "i", "please", "deliver", "tomorrow", "yes", "no", "want", "my", "address",
             "come", "can", "you", "will", "pay", "online", "correct", "wrong", "and", "not", "this", "of",
@@ -51,6 +51,23 @@ def detect_language(text: str, fallback: str = "en") -> str:
     if eng >= hing:
         return "en"
     return fallback
+
+
+def roman_language_switch(text: str, current: str) -> str | None:
+    """Switch between English and Hinglish only on clear evidence, never on one ambiguous word.
+
+    Returns the new language, or None to stay. Script changes (Devanagari, Tamil) are handled by
+    detect_language and always win."""
+    words = re.findall(r"[a-z]+", text.lower())
+    hing = sum(1 for w in words if w in HINGLISH_WORDS)
+    eng = sum(1 for w in words if w in EN_WORDS)
+    if current == "en" and hing >= 2 and hing > eng:
+        return "hinglish"
+    if current == "hinglish" and eng >= 2 and eng > hing and hing == 0:
+        return "en"
+    if current in ("hi", "ta") and (hing or eng):
+        return "hinglish" if hing > eng else ("en" if eng > hing else None)
+    return None
 
 
 def norm(text: str) -> str:
@@ -144,7 +161,7 @@ HUMAN_PATTERNS = [
     r"\bcall me\b", r"\bcustomer care\b", r"\bhuman\b", r"\breal person\b",
     r"\b(?:get|give|need|want|send|connect|transfer)\s+(?:me\s+)?(?:to\s+)?(?:a|an|some|any|your)?\s*(?:person|agent|executive|representative|rep|manager|someone|somebody|supervisor|support team)\b",
     r"\b(?:live|real|actual|human)\s+(?:agent|person|support)\b", r"\b(?:agent|executive|representative|supervisor)\s*(?:please|pls|plz)?\s*$",
-    r"\bwhere is the (?:person|agent|human|executive)\b", r"\binsaan\b", r"\binsan\b", r"\bkisi se baat\b",
+    r"\bwhere is the (?:person|agent|human|executive)\b", r"\b(?:need|want)\s+to\s+talk\b", r"\b(?:some|customer|human)\s+support\b", r"\binsaan\b", r"\binsan\b", r"\bkisi se baat\b",
     r"\bkoi (?:banda|aadmi|insaan)\b", r"इंसान", r"किसी से बात", r"एजेंट", r"மனிதர்", r"ஆளிடம்", r"ஏஜென்ட்",
     r"\bbaat karni\b", r"\bbaat karao\b", r"\bcall karo\b", r"\bphone karo\b",
     r"बात करा", r"कॉल करो", r"फोन करो", r"அழையுங்கள்", r"பேச வேண்டும்", r"கால் பண்ணு",

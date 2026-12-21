@@ -102,3 +102,29 @@ def test_one_reminder_then_handoff(env, monkeypatch):
     det = c.get(f"/api/ops/conversations/{cid}").json()
     assert det["status"] == "needs_ops"
     assert sum(1 for m in det["messages"] if m["sender"] == "agent") == 2
+
+
+def test_handback_restarts_clean_and_answers_latest_query(env):
+    c, fake = env
+    cid = start(c, "AWB0")["conversation_id"]
+    send(c, cid, "tomorrow morning")                     # half-collected draft before takeover
+    c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"})
+    c.post(f"/api/ops/conversations/{cid}/messages", json={"agent": "fatima", "text": "Hi, checking for you"})
+    send(c, cid, "hello?")
+    send(c, cid, "actually deliver on thursday evening")  # the customer's real query
+    r = c.post(f"/api/ops/conversations/{cid}/release").json()
+    reply = r["messages"][0]["text"].lower()
+    assert ("thu" in reply or "guru" in reply) and ("evening" in reply or "shaam" in reply)
+    assert "morning" not in reply and "subah" not in reply   # old draft not replayed
+    assert not fake.writes or all(w["action"] != "reattempt" for w in fake.writes)  # still asks to confirm
+
+
+def test_handback_without_query_says_it_is_back(env):
+    c, fake = env
+    cid = start(c, "AWB3")["conversation_id"]
+    send(c, cid, "get me a person")
+    c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"})
+    send(c, cid, "where is the human?")
+    r = c.post(f"/api/ops/conversations/{cid}/release").json()
+    assert len(r["messages"]) == 1 and r["messages"][0]["text"]
+    assert c.get(f"/api/ops/conversations/{cid}").json()["status"] == "in_progress"

@@ -348,6 +348,12 @@ T: dict[str, dict[str, str]] = {
         "hi": "ज़रूर, मैंने हमारी सपोर्ट टीम को बता दिया है। वे जल्द ही यहीं जवाब देंगे। आप {ops} पर कॉल भी कर सकते हैं।",
         "ta": "சரி, எங்கள் உதவிக் குழுவிடம் தெரிவித்துள்ளேன். அவர்கள் விரைவில் இங்கே பதிலளிப்பார்கள். {ops} என்ற எண்ணிலும் அழைக்கலாம்.",
     },
+    "back_to_agent": {
+        "en": "Hi again, I'm the delivery assistant again and I'm back to help. {question}",
+        "hinglish": "Namaste, main delivery assistant phir se aapki madad ke liye yahan hoon. {question}",
+        "hi": "नमस्ते, मैं डिलीवरी सहायक फिर से आपकी मदद के लिए यहाँ हूँ। {question}",
+        "ta": "வணக்கம், நான் டெலிவரி உதவியாளர், மீண்டும் உங்களுக்கு உதவ இங்கே இருக்கிறேன். {question}",
+    },
     "handoff_wait": {
         "en": "Thanks, I've added this to your request. A member of our support team will reply here as soon as they're free. For urgent help, call {ops}.",
         "hinglish": "Dhanyavaad, maine yeh aapki request mein jod diya hai. Hamari support team free hote hi yahin reply karegi. Jaldi ho toh {ops} par call karein.",

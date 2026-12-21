@@ -19,7 +19,7 @@ from typing import Any, Callable, Protocol
 from ..safety import makes_false_promise
 from ..tms.client import TMSUnavailable, TMSValidationError
 from . import dates as D
-from .nlu import NEGATION_RE, AddressParse, Understanding, detect_language, understand
+from .nlu import NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand
 from .templates import human_date, human_slot, t
 
 log = logging.getLogger("agent")
@@ -276,6 +276,9 @@ class Engine:
         if len(stripped) <= NEUTRAL_MAX_LEN and stripped.upper() in {"STOP", "OK", "YES", "NO", "K", "OKAY"}:
             return
         detected = detect_language(stripped, self.lang)
+        if detected in ("en", "hinglish"):
+            # Roman script: stay in the established language unless the evidence is strong.
+            detected = roman_language_switch(stripped, self.lang) or self.lang
         if detected in self.brand.languages and detected != self.lang:
             self.r.events.append(("LANGUAGE_SWITCH", {"from": self.lang, "to": detected}))
             self.s["lang"] = detected

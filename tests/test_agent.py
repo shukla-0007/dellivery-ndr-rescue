@@ -288,3 +288,18 @@ def test_second_clarify_offers_a_person():
     c = Convo()
     c.say("hmm")
     assert "AGENT" in c.say("not sure")[0]
+
+
+def test_english_customer_stays_english_on_short_messages():
+    c = Convo()
+    c.say("get me a person")
+    for msg in ("need to talk", "do it now", "main thing is delivery"):
+        c.ctx.now = (lambda base=c.ctx.now().timestamp() + 10: datetime.fromtimestamp(base, timezone.utc))
+        r = c.say(msg)
+        assert c.state["lang"] == "en" and (not r or "support team" in r[0]), (msg, r)
+
+
+def test_clear_hinglish_still_switches():
+    c = Convo()
+    c.say("kal shaam ko bhej do bhaiya")
+    assert c.state["lang"] == "hinglish"

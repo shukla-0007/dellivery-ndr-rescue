@@ -12,7 +12,9 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 from .agent.ctx import TMSCtx
-from .agent.engine import Engine, initial_state, opening_messages, reminder_message
+from .agent.engine import Engine, focus_question, initial_state, opening_messages, reminder_message
+from .agent.nlu import understand
+from .agent.templates import t
 from .brands import load_brands
 from .config import settings
 from .db import Conversation, Message, OptOut, SeenNdr, TimelineEvent, WriteLedger, session_scope, utcnow
@@ -168,25 +170,30 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
             if not key:
                 add_event(s, conv, conv.awb, "ERROR", {"error": "no TMS key for tenant"})
                 return []
-            brand = brands.get(conv.brand)
-            state = copy.deepcopy(conv.state or {})
-            ctx = LedgerCtx(client_for(key), conv, s)
-            result = Engine(conv.ndr, state, brand, ctx).handle(text)
-            for etype, detail in result.events:
-                if etype not in ("NLU",):
-                    add_event(s, conv, conv.awb, etype, detail)
-            conv.state = state
-            conv.language = state.get("lang", conv.language)
-            if result.status:
-                _set_status(s, conv, result.status, state)
-            if state.get("outcome") and state["outcome"] != conv.outcome:
-                conv.outcome = state["outcome"]
-                add_event(s, conv, conv.awb, "OUTCOME_CAPTURED", {"action": state["outcome"].get("action")})
-            if result.status == "opted_out" and conv.phone_hash:
-                if not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
-                    s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
-            _store_messages(s, conv, "agent", result.replies)
-            return result.replies
+            return _run_engine(s, conv, key, text)
+
+
+def _run_engine(s, conv: Conversation, key: str, text: str) -> list[str]:
+    """One agent turn on `text`: engine, events, status, outcome, opt-out list, stored replies."""
+    brand = brands.get(conv.brand)
+    state = copy.deepcopy(conv.state or {})
+    ctx = LedgerCtx(client_for(key), conv, s)
+    result = Engine(conv.ndr, state, brand, ctx).handle(text)
+    for etype, detail in result.events:
+        if etype not in ("NLU",):
+            add_event(s, conv, conv.awb, etype, detail)
+    conv.state = state
+    conv.language = state.get("lang", conv.language)
+    if result.status:
+        _set_status(s, conv, result.status, state)
+    if state.get("outcome") and state["outcome"] != conv.outcome:
+        conv.outcome = state["outcome"]
+        add_event(s, conv, conv.awb, "OUTCOME_CAPTURED", {"action": state["outcome"].get("action")})
+    if result.status == "opted_out" and conv.phone_hash:
+        if not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
+            s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
+    _store_messages(s, conv, "agent", result.replies)
+    return result.replies
 
 
 def _set_status(s, conv: Conversation, status: str, state: dict) -> None:
@@ -228,20 +235,51 @@ def takeover(conv_id: str, agent: str) -> None:
         conv.status = "human"
 
 
-def release(conv_id: str) -> None:
+FINAL_STAGES = ("done", "opted_out", "closed")
+
+
+def release(conv_id: str) -> list[str]:
+    """Ops hands the conversation back to the agent.
+
+    The agent restarts cleanly: a fresh state (only the language, the reminder count, pincodes
+    already rejected and any outcome already written carry over), so nothing half-collected
+    before or during the takeover is replayed. It then looks only at what the customer asked
+    since the last reply from us. If there is a real query, it answers that; otherwise it says
+    it is back and asks the one open question. Finished conversations are never restarted."""
     with _lock(conv_id), session_scope() as s:
         conv = s.get(Conversation, conv_id)
-        state = dict(conv.state or {})
-        prev = state.pop("status_before_takeover", "in_progress")
-        if state.get("stage") == "handoff":
-            state["stage"] = "collect"
-        for k in ("hold_count", "last_hold_at", "unknown_count", "repeat_count"):
-            state.pop(k, None)
-            prev = "in_progress"
-        conv.state = state
-        conv.status = prev
-        add_event(s, conv, conv.awb, "HUMAN_RELEASED", {"agent": conv.handled_by, "status": prev})
+        old = dict(conv.state or {})
+        prev = old.pop("status_before_takeover", "in_progress")
+        add_event(s, conv, conv.awb, "HUMAN_RELEASED", {"agent": conv.handled_by})
         conv.handled_by = None
+        if old.get("stage") in FINAL_STAGES:
+            conv.state = old
+            conv.status = prev if prev not in ("needs_ops", "human") else "resolved"
+            return []
+        brand = brands.get(conv.brand)
+        fresh = initial_state(conv.ndr, brand)
+        fresh.update(stage="collect", lang=old.get("lang", fresh["lang"]),
+                     reminders_sent=old.get("reminders_sent", 0),
+                     rejected_pincodes=old.get("rejected_pincodes", []), outcome=old.get("outcome"))
+        conv.state = fresh
+        conv.status = "in_progress"
+        add_event(s, conv, conv.awb, "AGENT_RESTARTED", {"carried": ["lang", "reminders_sent", "rejected_pincodes"]})
+        # the customer's messages since our last reply (agent or ops), newest last
+        msgs = s.query(Message).filter_by(conversation_id=conv.id).order_by(Message.id).all()
+        pending = []
+        for m in reversed(msgs):
+            if m.sender != "customer":
+                break
+            pending.insert(0, m.text)
+        latest = pending[-1] if pending else ""
+        key = _key_for(conv)
+        if latest and key:
+            u = understand(latest, fresh["lang"])
+            if not (set(u.intents) <= {"human", "greeting", "unknown"}):
+                return _run_engine(s, conv, key, latest)
+        reply = t("back_to_agent", fresh["lang"], question=focus_question(fresh, conv.ndr, brand))
+        _store_messages(s, conv, "agent", [reply])
+        return [reply]
 
 
 def ops_message(conv_id: str, agent: str, text: str) -> None:
