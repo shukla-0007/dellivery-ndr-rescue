@@ -181,6 +181,16 @@ CASES = [
     ("regression", AD, "en", ["Flat 12 Lotus Apartments Near City Mall", "411045", "yes"], A("Flat 12 Lotus Apartments", "City Mall", "411045")),
     ("regression", AD, "hinglish", ["arre wahan nahi, House 9, Model Town, paas me wo Gupta dairy hai, pincode 110009", "haan"],
      A("House 9, Model Town", "Gupta dairy", "110009")),
+    # red team run 3 (reworded): "not now" is not an opt-out; busy-until; Tamil change of mind; same address; lead-ins
+    ("regression", NR, "hi", ["अभी मैसेज मत कीजिए, मीटिंग में हूँ", "गुरुवार सुबह भेज दीजिए", "हाँ"], R(3, "morning")),
+    ("regression", NR, "hinglish", ["Bhai main Tuesday tak bahar hoon, uske baad hi bhejna", "dopahar", "haan"], R(2, "afternoon")),
+    ("regression", NR, "en", ["I'm away until tomorrow, deliver after that", "evening", "yes"], R(2, "evening")),
+    ("regression", NR, "ta", ["ரத்து பண்ணுங்க", "மன்னிக்கணும், ரிட்டர்ன் வேணாம், நாளைக்கு மதியம் கொண்டு வாங்க", "சரி"], R(1, "afternoon")),
+    ("regression", NR, "ta", ["அட்ரஸ் சரிதான், 12, MG Road", "நாளை மாலை", "ஆம்"], R(1, "evening")),
+    ("regression", NR, "hinglish", ["kal office par rahunga par parso shaam chalega", "haan"], R(2, "evening")),
+    ("regression", NR, "hinglish", ["do din baad bhejna shaam ko", "haan"], R(2, "evening")),
+    ("regression", NR, "hi", ["अब कोई मैसेज नहीं चाहिए"], OPT),
+    ("regression", RF, "en", ["ok fine, then send it to Flat 7, Rose Villa, Baner 411045", "yes"], A("Flat 7, Rose Villa, Baner", "-", "411045")),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

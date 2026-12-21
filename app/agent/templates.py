@@ -162,6 +162,18 @@ T: dict[str, dict[str, str]] = {
         "hi": "दूसरे विकल्पों के लिए हमारी टीम से बात करें",
         "ta": "வேறு வழிகளுக்கு எங்கள் குழுவிடம் பேசுங்கள்",
     },
+    "same_address_ok": {
+        "en": "Thanks, we'll keep the address we have. {question}",
+        "hinglish": "Shukriya, address wahi rahega. {question}",
+        "hi": "धन्यवाद, पता वही रहेगा। {question}",
+        "ta": "நன்றி, அதே முகவரியை வைத்துக்கொள்கிறோம். {question}",
+    },
+    "busy_ack": {
+        "en": "No problem, I won't disturb you now. Whenever you're free, just reply with a day for delivery ({options}) and a time. If you want no more messages at all, reply STOP.",
+        "hinglish": "Koi baat nahi, abhi disturb nahi karunga. Jab free hon, delivery ka din ({options}) aur time bata dijiye. Agar koi message nahi chahiye to STOP likhiye.",
+        "hi": "कोई बात नहीं, अभी परेशान नहीं करूँगा। जब फ्री हों, डिलीवरी का दिन ({options}) और समय बता दीजिए। अगर कोई संदेश नहीं चाहिए तो STOP लिखिए।",
+        "ta": "பரவாயில்லை, இப்போது தொந்தரவு செய்ய மாட்டேன். நேரம் கிடைக்கும்போது டெலிவரிக்கான நாள் ({options}) மற்றும் நேரத்தைச் சொல்லுங்கள். எந்த மெசேஜும் வேண்டாம் என்றால் STOP என்று அனுப்புங்கள்.",
+    },
     "date_past": {
         "en": "That date has passed. Please choose one of: {options}.",
         "hinglish": "Woh din nikal gaya. Inme se chuniye: {options}.",
@@ -192,6 +204,12 @@ T: dict[str, dict[str, str]] = {
         "hinglish": "Shukriya. 6 digit pincode kya hai?",
         "hi": "धन्यवाद। 6 अंकों का पिनकोड क्या है?",
         "ta": "நன்றி. 6 இலக்க பின்கோடு என்ன?",
+    },
+    "ask_missing_pincode_again": {
+        "en": "Noted. To change the address I still need its 6-digit pincode. If the address we have is right, just reply SAME.",
+        "hinglish": "Note kar liya. Address badalne ke liye 6 digit pincode chahiye. Agar purana address hi sahi hai to SAME likhiye.",
+        "hi": "नोट कर लिया। पता बदलने के लिए 6 अंकों का पिनकोड चाहिए। अगर पुराना पता ही सही है तो SAME लिखिए।",
+        "ta": "குறித்துக்கொண்டேன். முகவரியை மாற்ற 6 இலக்க பின்கோடு தேவை. பழைய முகவரியே சரி என்றால் SAME என்று அனுப்புங்கள்.",
     },
     "pincode_invalid": {
         "en": "The pincode {pin} doesn't look right: Indian pincodes have 6 digits. Could you check and send it again?",

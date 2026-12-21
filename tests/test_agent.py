@@ -417,3 +417,28 @@ def test_far_date_options_can_be_picked_by_number():
     c2.say("tomorrow morning")
     c2.say("yes")
     assert c2.writes == ["reattempt"]
+
+
+def test_not_now_is_not_an_opt_out():
+    c = Convo()
+    r = " ".join(c.say("I'm busy right now in a meeting, don't message me"))
+    assert c.state["stage"] != "opted_out" and "STOP" in r and not c.writes
+    c.say("thursday evening")
+    c.say("yes")
+    assert c.writes == ["reattempt"]
+    c2 = Convo()
+    c2.say("don't message me again")
+    assert c2.state["stage"] == "opted_out"
+
+
+def test_busy_until_a_day_offers_the_day_after():
+    c = Convo()
+    r = " ".join(c.say("I'm out of town till Tuesday, deliver after that"))
+    assert "Wed" in r and "Tue" not in r
+
+
+def test_address_is_correct_does_not_start_an_address_change():
+    c = Convo()
+    c.say("the address is correct, same address")
+    c.say("tomorrow evening")
+    assert c.state["stage"] == "confirm"
