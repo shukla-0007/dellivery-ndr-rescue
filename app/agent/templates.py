@@ -36,16 +36,16 @@ def human_slot(slot: str, lang: str) -> str:
 T: dict[str, dict[str, str]] = {
     # ---------------- openings, one per failure reason ----------------
     "open_CUSTOMER_NOT_REACHABLE": {
-        "en": "Hi {name}, this is {brand} delivery support. Our courier tried to deliver your {item} (COD ₹{amount}) but couldn't reach you. Would you still like it? Tell me a day (today to {last_day}) and a time: morning, afternoon or evening.",
-        "hinglish": "Namaste {name}, main {brand} delivery support se bol raha hoon. Courier aapka {item} (COD ₹{amount}) deliver karne aaya tha par aapse baat nahi ho payi. Kya aapko abhi bhi chahiye? Din batayein (aaj se {last_day} tak) aur time: subah, dopahar ya shaam.",
-        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बात कर रहा हूँ। कूरियर आपका {item} (COD ₹{amount}) देने आया था, पर आपसे संपर्क नहीं हो पाया। क्या आपको अभी भी चाहिए? दिन बताइए (आज से {last_day} तक) और समय: सुबह, दोपहर या शाम।",
-        "ta": "வணக்கம் {name}, நான் {brand} டெலிவரி உதவி மையத்திலிருந்து பேசுகிறேன். உங்கள் {item} (COD ₹{amount}) டெலிவரி செய்ய கூரியர் வந்தார், ஆனால் உங்களைத் தொடர்பு கொள்ள முடியவில்லை. இன்னும் வேண்டுமா? ஒரு நாள் (இன்று முதல் {last_day} வரை) மற்றும் நேரம் சொல்லுங்கள்: காலை, மதியம் அல்லது மாலை.",
+        "en": "Hi {name}, this is {brand} delivery support. Our courier tried to deliver your {item} (COD ₹{amount}) but couldn't reach you. Would you still like it? Tell me a day ({first_day} to {last_day}) and a time: morning, afternoon or evening.",
+        "hinglish": "Namaste {name}, main {brand} delivery support se bol raha hoon. Courier aapka {item} (COD ₹{amount}) deliver karne aaya tha par aapse baat nahi ho payi. Kya aapko abhi bhi chahiye? Din batayein ({first_day} se {last_day} tak) aur time: subah, dopahar ya shaam.",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बात कर रहा हूँ। कूरियर आपका {item} (COD ₹{amount}) देने आया था, पर आपसे संपर्क नहीं हो पाया। क्या आपको अभी भी चाहिए? दिन बताइए ({first_day} से {last_day} तक) और समय: सुबह, दोपहर या शाम।",
+        "ta": "வணக்கம் {name}, நான் {brand} டெலிவரி உதவி மையத்திலிருந்து பேசுகிறேன். உங்கள் {item} (COD ₹{amount}) டெலிவரி செய்ய கூரியர் வந்தார், ஆனால் உங்களைத் தொடர்பு கொள்ள முடியவில்லை. இன்னும் வேண்டுமா? ஒரு நாள் ({first_day} முதல் {last_day} வரை) மற்றும் நேரம் சொல்லுங்கள்: காலை, மதியம் அல்லது மாலை.",
     },
     "open_FUTURE_DELIVERY_REQUESTED": {
-        "en": "Hi {name}, this is {brand} delivery support. You asked the courier to come later for your {item} (COD ₹{amount}). Which day suits you (today to {last_day}, no Sundays), and morning, afternoon or evening?",
-        "hinglish": "Namaste {name}, main {brand} delivery support se hoon. Aapne courier ko apna {item} (COD ₹{amount}) baad mein laane ko kaha tha. Kaunsa din theek rahega (aaj se {last_day} tak, Ravivar nahi) aur subah, dopahar ya shaam?",
-        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से हूँ। आपने कूरियर से अपना {item} (COD ₹{amount}) बाद में लाने को कहा था। कौन सा दिन ठीक रहेगा (आज से {last_day} तक, रविवार नहीं) और सुबह, दोपहर या शाम?",
-        "ta": "வணக்கம் {name}, நான் {brand} டெலிவரி உதவி மையத்திலிருந்து பேசுகிறேன். உங்கள் {item} (COD ₹{amount}) பின்னர் கொண்டு வரச் சொன்னீர்கள். எந்த நாள் வசதி (இன்று முதல் {last_day} வரை, ஞாயிறு இல்லை), காலை, மதியம் அல்லது மாலை?",
+        "en": "Hi {name}, this is {brand} delivery support. You asked the courier to come later for your {item} (COD ₹{amount}). Which day suits you ({first_day} to {last_day}, no Sundays), and morning, afternoon or evening?",
+        "hinglish": "Namaste {name}, main {brand} delivery support se hoon. Aapne courier ko apna {item} (COD ₹{amount}) baad mein laane ko kaha tha. Kaunsa din theek rahega ({first_day} se {last_day} tak, Ravivar nahi) aur subah, dopahar ya shaam?",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से हूँ। आपने कूरियर से अपना {item} (COD ₹{amount}) बाद में लाने को कहा था। कौन सा दिन ठीक रहेगा ({first_day} से {last_day} तक, रविवार नहीं) और सुबह, दोपहर या शाम?",
+        "ta": "வணக்கம் {name}, நான் {brand} டெலிவரி உதவி மையத்திலிருந்து பேசுகிறேன். உங்கள் {item} (COD ₹{amount}) பின்னர் கொண்டு வரச் சொன்னீர்கள். எந்த நாள் வசதி ({first_day} முதல் {last_day} வரை, ஞாயிறு இல்லை), காலை, மதியம் அல்லது மாலை?",
     },
     "open_ADDRESS_ISSUE": {
         "en": "Hi {name}, this is {brand} delivery support. Our courier couldn't find your address for your {item} (COD ₹{amount}). Please send the full address with house/flat number, a nearby landmark and the 6-digit pincode.",

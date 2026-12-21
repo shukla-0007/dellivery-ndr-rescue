@@ -123,6 +123,9 @@ def opening_messages(ndr: dict, state: dict, brand: BrandConfig, now: datetime) 
     v = _fmt_vars(ndr, brand, lang)
     allowed = D.allowed_dates(now)
     v["last_day"] = human_date(allowed[-1], lang) if allowed else ""
+    today_word = {"en": "today", "hinglish": "aaj", "hi": "आज", "ta": "இன்று"}.get(lang, "today")
+    v["first_day"] = (today_word if allowed and allowed[0] == D.today_ist(now)
+                      else (human_date(allowed[0], lang) if allowed else today_word))
     key = f"open_{ndr.get('reason_code')}"
     from .templates import T
     if key not in T:
