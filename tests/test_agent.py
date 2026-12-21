@@ -277,7 +277,10 @@ def test_handoff_acknowledges_but_never_spams():
     c = Convo()
     assert "support team" in c.say("get me a person")[0]
     assert c.say("where is the human?")          # acknowledged, not silent
-    assert c.say("hello??") == []                # same minute: no second holding reply
+    assert c.say("hello??") == []                # same instant: anti-flood, one reply per burst
+    later = c.ctx.now().timestamp() + 10
+    c.ctx.now = lambda: datetime.fromtimestamp(later, timezone.utc)
+    assert "support team" in c.say("hello??")[0]  # and again on every later message
     assert not c.writes
 
 

@@ -19,7 +19,7 @@
   button { padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
   button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
   button.danger { color:var(--bad); }
-  main { display:grid; grid-template-columns: minmax(380px, 44%) 1fr; gap:14px; padding:0 20px 20px; height:calc(100vh - 230px); min-height:420px; }
+  main { display:grid; grid-template-columns: minmax(340px, 36%) 1fr; gap:14px; padding:0 20px 20px; height:calc(100vh - 230px); min-height:420px; }
   .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:auto; }
   table { width:100%; border-collapse:collapse; }
   th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
@@ -30,8 +30,13 @@
   .s-human { background:#e0eaff; color:#2d31a6; } .s-opted_out, .s-closed_abuse { background:#fee4e2; color:#912018; }
   .detail { padding:14px 16px; }
   .detail h2 { font-size:15px; margin:0 0 4px; } .meta { color:var(--muted); font-size:12.5px; margin-bottom:10px; }
-  .cols { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
-  .chat { display:flex; flex-direction:column; gap:6px; background:#efeae2; padding:10px; border-radius:8px; max-height:52vh; overflow:auto; }
+  .cols { display:flex; align-items:stretch; }
+  .cols > .chatcol { flex:0 0 var(--chat-w, 65%); min-width:260px; display:flex; flex-direction:column; }
+  .cols > .tlcol { flex:1 1 0; min-width:160px; overflow:hidden; }
+  .split { flex:0 0 10px; cursor:col-resize; position:relative; margin:0 4px; }
+  .split::after { content:""; position:absolute; left:4px; top:0; bottom:0; width:2px; background:var(--line); border-radius:2px; }
+  .split:hover::after, .split.drag::after { background:var(--accent); }
+  .chat { display:flex; flex-direction:column; gap:6px; background:#efeae2; padding:10px; border-radius:8px; height:max(240px, calc(100vh - 470px)); overflow:auto; }
   .m { max-width:85%; padding:6px 9px; border-radius:8px; white-space:pre-wrap; font-size:13.5px; }
   .m.agent { background:#fff; align-self:flex-start; } .m.customer { background:#d9fdd3; align-self:flex-end; } .m.ops { background:#fff7d6; align-self:flex-start; }
   .m small { display:block; color:var(--muted); font-size:11px; }
@@ -40,7 +45,8 @@
   .actions { display:flex; gap:8px; margin:10px 0; flex-wrap:wrap; }
   textarea { width:100%; min-height:56px; padding:8px; border:1px solid var(--line); border-radius:6px; }
   .empty { color:var(--muted); padding:30px; text-align:center; }
-  @media (max-width: 900px) { main { grid-template-columns:1fr; height:auto; } .cols { grid-template-columns:1fr; } }
+  .hint { color:var(--muted); font-size:11.5px; margin-left:8px; }
+  @media (max-width: 900px) { main { grid-template-columns:1fr; height:auto; } .cols { flex-direction:column; } .split { display:none; } .cols > .chatcol { flex-basis:auto; } }
 </style>
 </head>
 <body>
@@ -108,38 +114,85 @@ async function loadList() {
   });
   if (!d.items.length) { const tr = el('tr'); const td = el('td', {colspan:6, class:'empty'}, 'No conversations yet. Create a demo NDR or poll the TMS feed.'); tr.appendChild(td); tb.appendChild(tr); }
 }
+// The detail panel is rebuilt only when the conversation actually changes, and the ops reply box
+// is kept across rebuilds, so live refresh never wipes what the agent is typing.
+let lastSig = null;
+const drafts = {};
+let replyBox = null;
+const savedW = localStorage.getItem('opsChatW'); if (savedW) document.documentElement.style.setProperty('--chat-w', savedW);
+function makeSplitter(cols) {
+  const h = el('div', {class:'split', title:'Drag to resize'});
+  h.addEventListener('pointerdown', (ev) => {
+    h.setPointerCapture(ev.pointerId); h.classList.add('drag');
+    const move = (e) => {
+      const r = cols.getBoundingClientRect();
+      const pct = Math.min(80, Math.max(30, (e.clientX - r.left) / r.width * 100)).toFixed(1) + '%';
+      document.documentElement.style.setProperty('--chat-w', pct); localStorage.setItem('opsChatW', pct);
+    };
+    const up = () => { h.classList.remove('drag'); h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+  });
+  return h;
+}
+function getReplyBox(c) {
+  if (replyBox && replyBox.dataset.conv === c.id) return replyBox;
+  const box = el('div'); box.dataset.conv = c.id;
+  const ta = el('textarea', {placeholder:'Reply as ' + $('agent').value + ' (no refunds, discounts or free delivery)'});
+  ta.value = drafts[c.id] || '';
+  ta.addEventListener('input', () => { drafts[c.id] = ta.value; });
+  const send = el('button', {class:'primary', style:'margin-top:6px'}, 'Send');
+  const doSend = async () => {
+    if (!ta.value.trim()) return;
+    try { await api(`/api/ops/conversations/${c.id}/messages`, {method:'POST', body: JSON.stringify({agent: $('agent').value, text: ta.value})}); }
+    catch (e) { alert(e.message); return; }
+    ta.value = ''; drafts[c.id] = ''; lastSig = null; await loadDetail(); ta.focus();
+  };
+  send.addEventListener('click', doSend);
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); doSend(); } });
+  box.appendChild(ta); box.appendChild(send); box.appendChild(el('span', {class:'hint'}, '⌘/Ctrl + Enter to send'));
+  replyBox = box; return box;
+}
 async function loadDetail() {
   if (!selected) return;
   const c = await api('/api/ops/conversations/' + selected);
-  const box = $('detail'); box.replaceChildren();
+  const sig = JSON.stringify([c.id, c.status, c.handled_by, c.messages.length, c.timeline.length]);
+  if (sig === lastSig) return;
+  lastSig = sig;
+  const box = $('detail');
+  const oldChat = box.querySelector('.chat');
+  const wasAtBottom = !oldChat || oldChat.dataset.conv !== c.id || oldChat.scrollHeight - oldChat.scrollTop - oldChat.clientHeight < 40;
+  const prevScroll = oldChat ? oldChat.scrollTop : 0;
+  const ta = replyBox && replyBox.querySelector('textarea');
+  const hadFocus = ta && document.activeElement === ta;
+  const caret = ta ? [ta.selectionStart, ta.selectionEnd] : null;
+  box.replaceChildren();
   const wrap = el('div', {class:'detail'});
   wrap.appendChild(el('h2', {}, c.awb + ' · ' + (c.brand || '')));
   wrap.appendChild(el('div', {class:'meta'}, `${c.customer} ${c.phone} · ${c.city} · ${c.reason_code} · lang ${c.language} · status ${c.status}` + (c.handled_by ? ` · with ${c.handled_by}` : '')));
   const acts = el('div', {class:'actions'});
-  const mk = (label, cls, fn) => { const b = el('button', {class: cls}, label); b.addEventListener('click', async () => { try { await fn(); } catch (e) { alert(e.message); } await loadDetail(); await loadList(); await loadMetrics(); }); acts.appendChild(b); };
+  const mk = (label, cls, fn) => { const b = el('button', {class: cls}, label); b.addEventListener('click', async () => { try { await fn(); } catch (e) { alert(e.message); } lastSig = null; await loadDetail(); await loadList(); await loadMetrics(); }); acts.appendChild(b); };
   if (c.status !== 'human') mk('Take over', 'primary', () => api(`/api/ops/conversations/${c.id}/takeover`, {method:'POST', body: JSON.stringify({agent: $('agent').value})}));
   else mk('Hand back to agent', '', () => api(`/api/ops/conversations/${c.id}/release`, {method:'POST', body:'{}'}));
   mk('Mark resolved', '', () => api(`/api/ops/conversations/${c.id}/resolve`, {method:'POST', body: JSON.stringify({agent: $('agent').value, note:'resolved by desk'})}));
-  const link = el('a', {href: '/chat/' + c.id, target: '_blank', rel: 'noopener'}, 'Open customer chat ↗'); acts.appendChild(link);
+  // Demo only: in production the customer is on WhatsApp. This opens the page that stands in for their phone.
+  const link = el('a', {href: '/chat/' + c.id, target: '_blank', rel: 'noopener', title: "Demo only: opens the customer's side (stands in for their WhatsApp)"}, "Customer's phone (demo) ↗");
+  acts.appendChild(link);
   wrap.appendChild(acts);
   const cols = el('div', {class:'cols'});
-  const chatCol = el('div'); chatCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Conversation'));
-  const chat = el('div', {class:'chat'});
+  const chatCol = el('div', {class:'chatcol'}); chatCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Conversation'));
+  const chat = el('div', {class:'chat'}); chat.dataset.conv = c.id;
   c.messages.forEach(m => { const d = el('div', {class:'m ' + m.sender}); d.appendChild(el('small', {}, m.sender + ' · ' + new Date(m.at).toLocaleTimeString())); d.appendChild(document.createTextNode(m.text)); chat.appendChild(d); });
   chatCol.appendChild(chat);
-  if (c.status === 'human') {
-    const ta = el('textarea', {placeholder:'Reply as ' + $('agent').value + ' (no refunds, discounts or free delivery)'});
-    const send = el('button', {class:'primary', style:'margin-top:6px'}, 'Send');
-    send.addEventListener('click', async () => { if (!ta.value.trim()) return; await api(`/api/ops/conversations/${c.id}/messages`, {method:'POST', body: JSON.stringify({agent: $('agent').value, text: ta.value})}); await loadDetail(); });
-    chatCol.appendChild(ta); chatCol.appendChild(send);
-  }
-  const tlCol = el('div'); tlCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Shipment timeline'));
+  if (c.status === 'human') chatCol.appendChild(getReplyBox(c));
+  const tlCol = el('div', {class:'tlcol'}); tlCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Shipment timeline'));
   const tl = el('div', {class:'tl'});
   c.timeline.forEach(e => { const d = el('div'); d.appendChild(el('b', {}, e.type)); d.appendChild(document.createTextNode(' ' + new Date(e.at).toLocaleString() + ' ')); d.appendChild(el('code', {}, JSON.stringify(e.detail))); tl.appendChild(d); });
   tlCol.appendChild(tl);
-  cols.appendChild(chatCol); cols.appendChild(tlCol); wrap.appendChild(cols);
+  cols.appendChild(chatCol); cols.appendChild(makeSplitter(cols)); cols.appendChild(tlCol); wrap.appendChild(cols);
   box.appendChild(wrap);
-  chat.scrollTop = chat.scrollHeight;
+  chat.scrollTop = wasAtBottom ? chat.scrollHeight : prevScroll;
+  const ta2 = replyBox && replyBox.isConnected && replyBox.querySelector('textarea');
+  if (ta2 && hadFocus) { ta2.focus(); if (caret) ta2.setSelectionRange(caret[0], caret[1]); }
 }
 ['f-status','f-reason','f-lang'].forEach(id => $(id).addEventListener('change', loadList));
 ['f-brand','f-q'].forEach(id => $(id).addEventListener('input', loadList));

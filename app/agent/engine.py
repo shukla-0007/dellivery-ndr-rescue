@@ -299,14 +299,13 @@ class Engine:
         self.set_stage("closed", "closed_abuse")
         return self.r
 
-    HOLD_GAP_S = 60     # at most one holding reply a minute
-    HOLD_MAX = 3        # and at most three per handoff, so we never spam
+    HOLD_GAP_S = 5      # anti-flood only: a burst of messages within 5s gets one holding reply
 
     def _handoff_hold(self) -> TurnResult:
-        """Waiting for the support desk: acknowledge the customer briefly instead of going silent."""
+        """Waiting for the support desk: every message gets a short holding reply, never silence."""
         s = self.s
         now = self.ctx.now().timestamp()
-        if s.get("hold_count", 0) < self.HOLD_MAX and now - s.get("last_hold_at", 0) >= self.HOLD_GAP_S:
+        if now - s.get("last_hold_at", 0) >= self.HOLD_GAP_S:
             s["hold_count"] = s.get("hold_count", 0) + 1
             s["last_hold_at"] = now
             self.say("handoff_wait")
