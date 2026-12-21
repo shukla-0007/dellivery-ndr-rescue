@@ -34,16 +34,19 @@ TMS NDR feed ──poll (paginated) / webhook──▶ Orchestrator ──▶ Co
 
 The LLM is **optional** (`LLM_PROVIDER=none` by default). With a key it is only asked to classify messages the rules couldn't, and only sees strict-masked text.
 
-## Run locally
+## Run locally (do this before every deploy)
 
 ```bash
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements-dev.txt
-export TMS_API_KEY=...          # curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -H 'Content-Type: application/json' -d '{"name":"me"}'
-export EVAL_HOOKS_ENABLED=true
-uvicorn app.main:app --reload
-# open http://localhost:8000/ops  → "New demo NDR" opens a customer chat
+make dev      # or ./scripts/dev.sh : creates .venv and .env on first run, then serves http://localhost:8000 with auto-reload
+make check    # or ./scripts/check.sh : same tests and evals as CI, offline, no keys needed
 ```
+
+Put your TMS sandbox key in `.env` (`TMS_API_KEY=...`). Get one with
+`curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -H 'Content-Type: application/json' -d '{"name":"me"}'`.
+Open http://localhost:8000/ops and press "New demo NDR" to chat as a customer. Code edits reload instantly.
+
+**Workflow:** work on the `dev` branch. Railway deploys only from `main`, so nothing goes live until `dev` is merged into `main`
+(after `make check` passes locally and CI is green).
 
 ## Guardrails, tests and evals
 
