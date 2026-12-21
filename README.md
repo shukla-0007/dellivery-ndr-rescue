@@ -43,7 +43,7 @@ make check    # or ./scripts/check.sh : same tests and evals as CI, offline, no 
 
 Put your TMS sandbox key in `.env` (`TMS_API_KEY=...`). Get one with
 `curl -X POST https://d2fx6o52qv8n2b.cloudfront.net/v1/sandbox/tenants -H 'Content-Type: application/json' -d '{"name":"me"}'`.
-Open http://localhost:8000/ops and press "New demo NDR" to chat as a customer. Code edits reload instantly.
+Open http://localhost:8000/ops, press "New demo NDR", then "Create and open chat" to chat as a customer. Code edits reload instantly.
 
 **Workflow:** work on the `dev` branch. Railway deploys only from `main`, so nothing goes live until `dev` is merged into `main`
 (after `make check` passes locally and CI is green).

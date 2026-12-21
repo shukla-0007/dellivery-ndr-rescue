@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
+from sqlalchemy import func
 
 from . import orchestrator as orch
 from .config import settings
@@ -138,7 +139,12 @@ def chat_info(conv_id: str):
 
 @app.get("/api/chat/{conv_id}/messages")
 def chat_messages(conv_id: str, after: int = 0):
-    return {"messages": _messages(conv_id, after)}
+    with session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if not conv:
+            raise HTTPException(404, "Unknown conversation")
+        status, language = conv.status, conv.language
+    return {"status": status, "language": language, "messages": _messages(conv_id, after)}
 
 
 @app.post("/api/chat/{conv_id}/messages")
@@ -175,6 +181,40 @@ def _conv_summary(c: Conversation) -> dict:
     }
 
 
+def _list_extras(s, convs: list[Conversation]) -> dict[str, dict]:
+    """Last message, what the customer last said, and latest handoff reason per conversation, so the queue says why each one needs a person."""
+    ids = [c.id for c in convs]
+    extras: dict[str, dict] = {i: {"last_message": None, "last_customer_text": None, "handoff_reason": None, "handoff_at": None} for i in ids}
+    if not ids:
+        return extras
+    newest = s.query(func.max(Message.id)).filter(Message.conversation_id.in_(ids)).group_by(Message.conversation_id)
+    for m in s.query(Message).filter(Message.id.in_(newest)):
+        extras[m.conversation_id]["last_message"] = {"sender": m.sender, "text": m.text[:140],
+                                                     "at": m.created_at.isoformat()}
+    said = (s.query(func.max(Message.id)).filter(Message.conversation_id.in_(ids), Message.sender == "customer")
+            .group_by(Message.conversation_id))
+    for m in s.query(Message).filter(Message.id.in_(said)):
+        extras[m.conversation_id]["last_customer_text"] = m.text[:140]
+    for e in (s.query(TimelineEvent).filter(TimelineEvent.conversation_id.in_(ids), TimelineEvent.type == "HANDOFF")
+              .order_by(TimelineEvent.id)):
+        x, reason = extras[e.conversation_id], (e.detail or {}).get("reason")
+        x["handoff_at"] = e.at.isoformat()
+        # the orchestrator adds a generic second event right after the specific one: keep the specific reason
+        if reason != "agent handed to ops" or not x["handoff_reason"]:
+            x["handoff_reason"] = reason
+    return extras
+
+
+def _refuse_if_opted_out(conv_id: str) -> None:
+    """STOP is final: the desk can't take over, message or act on a conversation the customer opted out of."""
+    with session_scope() as s:
+        c = s.get(Conversation, conv_id)
+        if not c:
+            raise HTTPException(404, "Unknown conversation")
+        if c.status == "opted_out" or (c.state or {}).get("stage") == "opted_out":
+            raise HTTPException(409, "This customer said STOP, so nobody may message them again.")
+
+
 @app.get("/api/ops/conversations", dependencies=[Depends(ops_auth)])
 def ops_list(status: str | None = None, reason_code: str | None = None, brand: str | None = None,
              language: str | None = None, source: str | None = None, q: str | None = None,
@@ -195,7 +235,8 @@ def ops_list(status: str | None = None, reason_code: str | None = None, brand: s
             query = query.filter(Conversation.awb.ilike(f"%{q}%"))
         total = query.count()
         rows = query.order_by(Conversation.created_at.desc()).offset(offset).limit(min(limit, 500)).all()
-        return {"total": total, "items": [_conv_summary(c) for c in rows]}
+        extras = _list_extras(s, rows)
+        return {"total": total, "items": [{**_conv_summary(c), **extras[c.id]} for c in rows]}
 
 
 @app.get("/api/ops/conversations/{conv_id}", dependencies=[Depends(ops_auth)])
@@ -210,7 +251,8 @@ def ops_detail(conv_id: str):
         ndr["customer"] = cust
         events = (s.query(TimelineEvent).filter(TimelineEvent.awb == c.awb, TimelineEvent.tenant == c.tenant)
                   .order_by(TimelineEvent.id).all())
-        return {**_conv_summary(c), "ndr": ndr, "state": c.state, "messages": _messages(conv_id),
+        return {**_conv_summary(c), **_list_extras(s, [c])[c.id], "ndr": ndr,
+                "allowed_actions": list(orch.brands.get(c.brand).allowed_actions), "state": c.state, "messages": _messages(conv_id),
                 "timeline": [{"at": e.at.isoformat(), "type": e.type, "detail": e.detail,
                               "conversation_id": e.conversation_id} for e in events]}
 
@@ -233,6 +275,7 @@ class AgentIn(BaseModel):
 
 @app.post("/api/ops/conversations/{conv_id}/takeover", dependencies=[Depends(ops_auth)])
 def ops_takeover(conv_id: str, body: AgentIn):
+    _refuse_if_opted_out(conv_id)
     orch.takeover(conv_id, body.agent)
     return {"ok": True}
 
@@ -247,6 +290,7 @@ def ops_release(conv_id: str):
 def ops_send(conv_id: str, body: AgentIn):
     if not body.text:
         raise HTTPException(400, "text required")
+    _refuse_if_opted_out(conv_id)
     try:
         orch.ops_message(conv_id, body.agent, body.text[:1000])
     except PermissionError as exc:
@@ -256,6 +300,7 @@ def ops_send(conv_id: str, body: AgentIn):
 
 @app.post("/api/ops/conversations/{conv_id}/action", dependencies=[Depends(ops_auth)])
 def ops_action(conv_id: str, body: dict):
+    _refuse_if_opted_out(conv_id)
     try:
         return orch.ops_action(conv_id, str(body.get("agent") or "ops"), body)
     except KeyError:
@@ -273,6 +318,7 @@ def ops_retry_write(conv_id: str):
 
 @app.post("/api/ops/conversations/{conv_id}/resolve", dependencies=[Depends(ops_auth)])
 def ops_resolve(conv_id: str, body: AgentIn):
+    _refuse_if_opted_out(conv_id)
     orch.ops_resolve(conv_id, body.agent, body.note or "")
     return {"ok": True}
 
