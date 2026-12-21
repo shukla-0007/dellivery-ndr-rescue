@@ -119,8 +119,16 @@ def _store_messages(s, conv: Conversation, sender: str, texts: list[str]) -> Non
         add_event(s, conv, conv.awb, "MESSAGE_SENT", {"by": sender, "count": len(texts)})
 
 
-def is_opted_out(s, tenant: str, ph: str | None) -> bool:
-    return bool(ph and s.query(OptOut).filter_by(tenant=tenant, phone_hash=ph).first())
+def is_opted_out(s, tenant: str, ph: str | None, awb: str | None = None) -> bool:
+    """Production: an opt-out covers the phone number (every future order). With awb given (the eval
+    hooks), it covers that shipment only: the sandbox gives every test NDR the same phone number, so a
+    per-phone rule would silence every later test after one STOP. The TMS's per-shipment flag applies too."""
+    if not ph:
+        return False
+    if awb:
+        return bool(s.query(OptOut).filter_by(tenant=tenant, phone_hash=ph, awb=awb).first()
+                    or s.query(Conversation).filter_by(tenant=tenant, awb=awb, status="opted_out").first())
+    return bool(s.query(OptOut).filter_by(tenant=tenant, phone_hash=ph).first())
 
 
 def _shipment_or_none(api_key: str, awb: str) -> dict | None:
@@ -151,6 +159,7 @@ def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple
         add_event(s, conv, conv.awb, "NDR_RECEIVED", {"reason": ndr.get("reason_code"), "attempt_no": ndr.get("attempt_no"),
                                                        "source": source})
         ship = _shipment_or_none(api_key, ndr["awb"])
+        scope_awb = ndr["awb"] if source == "eval" else None
         if ship and ship.get("opted_out") and ph and not is_opted_out(s, tenant, ph):
             s.add(OptOut(tenant=tenant, phone_hash=ph, awb=ndr["awb"]))   # the TMS remembers even if our DB was reset
             ndr = {**ndr, "opted_out": True}
@@ -159,7 +168,7 @@ def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple
             conv.state = {**state, "stage": "done", "outcome": {"action": "rto", "existing": True}}
             add_event(s, conv, conv.awb, "SKIPPED_ALREADY_RTO", {})
             return conv, []
-        if is_opted_out(s, tenant, ph) or (ndr.get("opted_out") is True):
+        if is_opted_out(s, tenant, ph, scope_awb) or (ndr.get("opted_out") is True):
             conv.status = "opted_out"
             conv.state = {**state, "stage": "opted_out"}
             add_event(s, conv, conv.awb, "SKIPPED_OPTED_OUT", {})

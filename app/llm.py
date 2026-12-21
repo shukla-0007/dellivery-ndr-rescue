@@ -106,6 +106,9 @@ class LLMClassifier:
                     log.warning("LLM model %s not found, trying next", model)
                     self.models.remove(model)
                     continue
+                if exc.response.status_code >= 500:      # overloaded: try the next model this time
+                    log.warning("LLM model %s unavailable (%s), trying next", model, exc.response.status_code)
+                    continue
                 if exc.response.status_code == 429:      # free-tier quota: back off for a minute
                     self.cooldown_until = time.time() + 60
                 if exc.response.status_code in (401, 402, 403):  # bad key or no credit: rules only for 10 min
