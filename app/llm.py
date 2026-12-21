@@ -31,7 +31,7 @@ INTENT_MAP = {
     "reschedule": "schedule", "reject_time": "reject_time", "address_change": "address", "pay_online": "prepaid",
     "no_cash": "no_cash", "dont_want": "dont_want", "not_ordered": "not_ordered", "discount_request": "discount",
     "abuse": "abuse", "off_topic": "offtopic", "talk_to_human": "human", "stop": "stop", "yes": "yes", "no": "no",
-    "greeting": "greeting", "want_it": "want_it", "unknown": "unknown",
+    "greeting": "greeting", "want_it": "want_it", "later_than_3_days": "far_date", "unknown": "unknown",
 }
 WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 SLOTS = ("morning", "afternoon", "evening")
@@ -55,7 +55,8 @@ Answer with ONLY this JSON object, no prose:
   "rejected_slot": "morning"|"afternoon"|"evening"|null}}
 Rules: "reschedule" = wants delivery at some time. "reject_time" = only says a day/time does not work.
 "yes"/"no" = answer to the agent's yes/no question. "dont_want" = does not want the parcel at all.
-"want_it" = still wants it but gave no time. Use "unknown" if unsure. Never guess a day or slot that was not said.
+"want_it" = still wants it but gave no time.
+"later_than_3_days" = can only receive it more than 3 days from now (next week, next month, after 10 days). Use "unknown" if unsure. Never guess a day or slot that was not said.
 Busy times are NOT wanted times: "back from the clinic Wednesday morning, so after that" wants Wednesday afternoon and
 rejects Wednesday morning; "office till 5" wants evening. Slots: morning 9-12, afternoon 12-4, evening 4-8."""
 

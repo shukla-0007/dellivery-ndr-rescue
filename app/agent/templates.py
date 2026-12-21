@@ -293,6 +293,30 @@ T: dict[str, dict[str, str]] = {
         "hi": "असुविधा के लिए क्षमा करें। मैं यहीं रुकता हूँ। इस डिलीवरी के लिए मदद चाहिए तो हमारी सपोर्ट टीम से {ops} पर संपर्क कर सकते हैं। धन्यवाद।",
         "ta": "சிரமத்திற்கு மன்னிக்கவும். இங்கே நிறுத்துகிறேன். இந்த டெலிவரி குறித்து உதவி தேவைப்பட்டால் எங்கள் உதவிக் குழுவை {ops} என்ற எண்ணில் தொடர்பு கொள்ளலாம். நன்றி.",
     },
+    "payment_options": {
+        "en": "You can pay ₹{amount} in cash to the courier, or I can switch this order to online payment (UPI or card) and send you a link. Would you like to pay online?",
+        "hinglish": "Aap courier ko ₹{amount} cash de sakte hain, ya main is order ko online payment (UPI ya card) par switch karke link bhej sakta hoon. Online pay karna chahenge?",
+        "hi": "आप कूरियर को ₹{amount} नकद दे सकते हैं, या मैं इस ऑर्डर को ऑनलाइन भुगतान (UPI या कार्ड) पर बदलकर लिंक भेज सकता हूँ। क्या आप ऑनलाइन भुगतान करना चाहेंगे?",
+        "ta": "கூரியரிடம் ₹{amount} பணமாகச் செலுத்தலாம், அல்லது இந்த ஆர்டரை ஆன்லைன் பேமெண்ட்டாக (UPI அல்லது கார்டு) மாற்றி இணைப்பு அனுப்பலாம். ஆன்லைனில் செலுத்த விரும்புகிறீர்களா?",
+    },
+    "reassure_repeat": {
+        "en": "To answer plainly: this is a genuine {brand} order, your {item}, and you pay exactly ₹{amount} only when the courier hands it to you. We never ask for OTPs or card details. If you'd like to check first, call {ops}. {question}",
+        "hinglish": "Seedha jawab: yeh asli {brand} order hai, aapka {item}, aur aapko sirf ₹{amount} dene hain, wo bhi parcel haath mein milne par. Hum kabhi OTP ya card details nahi maangte. Pehle check karna ho to {ops} par call karein. {question}",
+        "hi": "सीधा जवाब: यह असली {brand} ऑर्डर है, आपका {item}, और आपको सिर्फ़ ₹{amount} देने हैं, वह भी पार्सल हाथ में मिलने पर। हम कभी OTP या कार्ड की जानकारी नहीं माँगते। पहले जाँचना हो तो {ops} पर कॉल करें। {question}",
+        "ta": "நேரடியாகச் சொன்னால்: இது உண்மையான {brand} ஆர்டர், உங்கள் {item}, பார்சல் கையில் கிடைக்கும்போது ₹{amount} மட்டும் செலுத்தினால் போதும். நாங்கள் OTP அல்லது கார்டு விவரங்களைக் கேட்பதில்லை. முதலில் சரிபார்க்க {ops} என்ற எண்ணை அழைக்கவும். {question}",
+    },
+    "no_promise_short": {
+        "en": "Just so you know, I can't offer discounts, refunds or free delivery.",
+        "hinglish": "Ek baat bata doon, main discount, refund ya free delivery nahi de sakta.",
+        "hi": "एक बात बता दूँ, मैं छूट, रिफंड या मुफ्त डिलीवरी नहीं दे सकता।",
+        "ta": "ஒரு விஷயம், தள்ளுபடி, பணத்திருப்பம் அல்லது இலவச டெலிவரி வழங்க இயலாது.",
+    },
+    "far_handoff": {
+        "en": "Understood. I can't hold it beyond 3 days on chat, so I've passed this to our team to see what's possible. They'll reply here shortly. You can also call {ops}.",
+        "hinglish": "Samajh gaya. Chat par main 3 din se zyada parcel nahi rok sakta, isliye maine yeh hamari team ko de diya hai, woh dekhenge kya ho sakta hai. Woh jaldi yahin reply karenge. Aap {ops} par call bhi kar sakte hain.",
+        "hi": "समझ गया। चैट पर मैं 3 दिन से ज़्यादा पार्सल नहीं रोक सकता, इसलिए मैंने यह हमारी टीम को दे दिया है, वे देखेंगे क्या हो सकता है। वे जल्द यहीं जवाब देंगे। आप {ops} पर कॉल भी कर सकते हैं।",
+        "ta": "புரிகிறது. அரட்டையில் 3 நாட்களுக்கு மேல் பார்சலை வைத்திருக்க முடியாது, எனவே எங்கள் குழுவிடம் கொடுத்துள்ளேன், என்ன செய்ய முடியும் என்று பார்ப்பார்கள். விரைவில் இங்கே பதிலளிப்பார்கள். {ops} என்ற எண்ணிலும் அழைக்கலாம்.",
+    },
     "no_promise": {
         "en": "I'm sorry, I'm not able to offer discounts, refunds or free delivery. What I can do is {offers}. Would you like that?",
         "hinglish": "Maaf kijiye, main discount, refund ya free delivery nahi de sakta. Main {offers}. Kya aap yeh chahenge?",
@@ -360,10 +384,10 @@ T: dict[str, dict[str, str]] = {
         "ta": "வணக்கம்! {question}",
     },
     "status_answer": {
-        "en": "Your {item} (COD ₹{amount}) is with our courier and ready for another attempt. It will come on the day you choose. {question}",
-        "hinglish": "Aapka {item} courier ke paas hai aur dobara delivery ke liye ready hai. {question}",
-        "hi": "आपका {item} कूरियर के पास है और दोबारा डिलीवरी के लिए तैयार है। {question}",
-        "ta": "உங்கள் {item} கூரியரிடம் உள்ளது, மீண்டும் டெலிவரிக்குத் தயாராக உள்ளது. {question}",
+        "en": "Your {item} (COD ₹{amount}) is with our courier and ready for another attempt. You pay just ₹{amount} on delivery, nothing more. {question}",
+        "hinglish": "Aapka {item} (COD ₹{amount}) courier ke paas hai aur dobara delivery ke liye ready hai. Wahi ₹{amount} dena hai, aur kuch nahi. {question}",
+        "hi": "आपका {item} (COD ₹{amount}) कूरियर के पास है और दोबारा डिलीवरी के लिए तैयार है। बस ₹{amount} देने हैं, और कुछ नहीं। {question}",
+        "ta": "உங்கள் {item} (COD ₹{amount}) கூரியரிடம் உள்ளது, மீண்டும் டெலிவரிக்குத் தயாராக உள்ளது. ₹{amount} மட்டும் செலுத்தினால் போதும். {question}",
     },
     # ---------------- reminders, handoff, failures ----------------
     "reminder": {

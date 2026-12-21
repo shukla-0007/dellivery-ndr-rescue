@@ -22,7 +22,7 @@ from ..tms.client import TMSUnavailable, TMSValidationError
 from .ctx import AlreadyActioned
 from .pincodes import region as pin_region, same_region
 from . import dates as D
-from .nlu import NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand
+from .nlu import HOUSE_MARK_RE, NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand
 from .templates import human_date, human_slot, t
 
 log = logging.getLogger("agent")
@@ -53,6 +53,21 @@ class BrandConfig:
     languages: tuple[str, ...] = ("en", "hinglish", "hi", "ta")
     ops_contact: str = "1800-123-4567"
     sign_off: str = ""
+
+
+def _norm_addr(x: str | None) -> str:
+    return re.sub(r"[^a-z0-9\u0900-\u097F\u0B80-\u0BFF]", "", (x or "").lower())
+
+
+PAY_QUESTION_RE = re.compile(r"\bcash\b.*\b(?:ya|or)\b.*\b(?:upi|online|card)\b|\b(?:upi|online|card)\b.*\b(?:ya|or)\b.*\bcash\b|"
+                             r"\bhow (?:do i|to|can i|should i) pay\b|\bkaise (?:pay|payment|de|du|dena)\b|नकद.*\sया\s|कैसे भुगतान", re.I)
+
+# The customer's first name as it may be typed in Devanagari or Tamil (demo data uses a few common names)
+NAME_SCRIPTS = {"riya": ["रिया", "ரியா"], "asha": ["आशा", "ஆஷா"], "priya": ["प्रिया", "பிரியா"], "demo": ["डेमो"]}
+
+# Intents the rules detect with specific phrases. The LLM may add to them but never drops them.
+STICKY_RULE_INTENTS = ("wrong_number", "dispute", "far_date", "trust", "item_info", "status_question", "prepaid",
+                       "address", "pincode_only", "any_day")
 
 
 @dataclass
@@ -207,11 +222,31 @@ class Engine:
         self.prev_asked = s.pop("asked", None)   # what our last message asked, if anything
         self._update_language(text)
         u = understand(text, self.lang)
+        self._name_denied(u, text)
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
         u = self._maybe_llm(u, text)
         self._route(u, text)
         self._loop_guard()
         return self.r
+
+    def _name_denied(self, u: Understanding, text: str) -> None:
+        """"Main Riya nahi hoon", "I'm not Riya", "மெரா நாம் ரியா நஹி": the person is not our customer."""
+        name = ((self.ndr.get("customer") or {}).get("name") or "").split(" ")[0].strip().lower()
+        if len(name) < 3 or u.has("wrong_number"):
+            return
+        low = text.lower()
+        names = [name] + NAME_SCRIPTS.get(name, [])
+        for n in names:
+            i = low.find(n)
+            if i < 0:
+                continue
+            window = low[max(0, i - 25): i + len(n) + 30]
+            if re.search(r"\b(?:not|nahi|nahin|nhi|isn'?t|no)\b|नहीं|नही|இல்ல|அல்ல", window) and \
+                    re.search(r"\b(?:i'?m|i am|main|mai|mera naam|my name|this is|ye|yeh|naam)\b|मैं|मेरा नाम|नाम|நான்|பேர்|பெயர்", window):
+                u.intents.append("wrong_number")
+                if "not_ordered" in u.intents:
+                    u.intents.remove("not_ordered")
+                return
 
     # -- LLM assist with rule guardrails ------------------------------------------
     def _uncertain(self, u: Understanding, text: str) -> bool:
@@ -247,6 +282,20 @@ class Engine:
         if not llm_u or llm_u.has("unknown"):
             return u
         llm_u.language = u.language
+        # The LLM schema only knows day offsets 0-3 and weekdays: keep a day or time the rules read with
+        # certainty ("22 Dec", "subah") when the LLM agrees the customer wants a delivery but left it out.
+        if llm_u.has("schedule") or llm_u.has("want_it"):
+            if not llm_u.day and u.day and not llm_u.not_day:
+                llm_u.day = u.day
+            if not llm_u.slot and u.slot and llm_u.not_slot != u.slot:
+                llm_u.slot = u.slot
+            if (llm_u.day or llm_u.slot) and not llm_u.has("schedule"):
+                llm_u.intents.append("schedule")
+        for sticky in STICKY_RULE_INTENTS:
+            if u.has(sticky) and not llm_u.has(sticky):
+                llm_u.intents.append(sticky)
+        if u.has("want_it") and llm_u.has("dont_want") and not u.has("dont_want"):
+            llm_u.intents.remove("dont_want")      # "cancel mat karo" is never a return request
         self.r.events.append(("LLM_ASSIST", {"rules": u.intents, "llm": llm_u.intents}))
         return llm_u
 
@@ -263,6 +312,7 @@ class Engine:
             self.r.replies = []
             self.say("handoff_stuck")
             self.set_stage("handoff", "needs_ops")
+            self.s["handoff_reason"] = "stuck"
             self.r.events.append(("HANDOFF", {"reason": "conversation loop"}))
             last = self.r.replies[-1] if self.r.replies else last
         self.s["last_reply"] = last
@@ -273,12 +323,23 @@ class Engine:
         if u.has("stop"):
             return self._opt_out()
         if s["stage"] == "handoff":
-            return self._handoff_hold()
+            resumable = s.get("handoff_reason") == "stuck" and any(
+                u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "dont_want", "not_ordered", "yes"))
+            if not resumable:
+                return self._handoff_hold()
+            # we handed off because we got stuck, and now the customer gave us something clear: carry on
+            s["handoff_reason"] = None
+            s["unknown_count"] = 0
+            s["repeat_count"] = 0
+            self.r.events.append(("RESUMED_AFTER_STUCK", {}))
+            self.set_stage("collect", "in_progress")
         actionable = any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "not_ordered",
-                                            "dont_want", "want_it"))
+                                            "dont_want", "want_it", "dispute", "far_date", "human"))
         if u.has("abuse") and not actionable:
             return self._close_abuse()
         if u.has("wrong_number") and not any(u.has(i) for i in ("schedule", "address", "prepaid")):
+            if s["stage"] == "closed":
+                return self.r              # already apologised and closed; no repeat
             return self._wrong_number()
         if s["stage"] == "closed" and not actionable:
             return self.r
@@ -296,6 +357,9 @@ class Engine:
         stripped = text.strip()
         if len(stripped) <= NEUTRAL_MAX_LEN and stripped.upper() in {"STOP", "OK", "YES", "NO", "K", "OKAY"}:
             return
+        if self.lang in ("hi", "ta") and not re.search(r"[\u0900-\u097F\u0B80-\u0BFF]", stripped) and \
+                (re.search(r"\d", stripped) or len(stripped.split()) <= 3):
+            return                             # "Flat 4B, 2nd cross street" from a Tamil speaker stays Tamil
         detected = detect_language(stripped, self.lang)
         if detected in ("en", "hinglish"):
             # Roman script: stay in the established language unless the evidence is strong.
@@ -374,9 +438,21 @@ class Engine:
         changes = self._has_new_details(u, pending)
         if u.has("yes") and not u.has("no") and not changes:
             return self._execute(pending)
-        if u.has("discount"):
+        if self._contradicts(u, pending):
+            changes = True
+            if pending.get("action") == "reattempt" and (u.has("address") or u.has("pincode_only")):
+                self.s["schedule_after_address"] = True    # keep the agreed day for after the new address
+        if pending.get("action") == "address_update" and u.has("schedule") and u.has("yes") and not changes:
+            self._remember_schedule(u)            # "theek hai, kal subah bhej dena": book that right after the address
+        if not changes and not u.has("no") and self._reaffirms(u, pending):
+            if u.has("discount"):
+                self.say("no_promise_short")
+            return self._execute(pending)
+        if u.has("discount") and not changes:
             self._no_promise()
             return self.r
+        if u.has("discount"):
+            self.say("no_promise_short")
         if changes or u.has("prepaid") or u.has("not_ordered") or u.has("dont_want"):
             self.s["pending"] = None
             self.set_stage("collect")
@@ -386,11 +462,61 @@ class Engine:
             self.set_stage("collect")
             self.say("confirm_change")
             return self.r
+        if self._answer_questions(u, question=t("confirm_reask", self.lang)):
+            return self.r
         if u.has("offtopic"):
             self.say("redirect", question=t("confirm_reask", self.lang))
             return self.r
         self.say("confirm_reask")
         return self.r
+
+    def _reaffirms(self, u: Understanding, pending: dict) -> bool:
+        """"send it tomorrow morning then" to "tomorrow morning, correct?" is a yes; so is "any day is fine"."""
+        act = pending.get("action")
+        if act == "rto":
+            return (u.has("dont_want") or u.has("not_ordered")) and not u.has("want_it") and not u.has("schedule")
+        if act == "reattempt":
+            if u.has("any_day") or (u.slot == "any" and not u.day):
+                return True
+            if u.has("schedule") and (u.day or u.slot):
+                d = D.resolve_day(u.day, self.ctx.now()) if u.day else None
+                same_day = d is None or d.isoformat() == pending.get("date")
+                same_slot = u.slot in (None, "any", pending.get("slot"))
+                return same_day and same_slot and (u.has("want_it") or u.has("yes") or bool(u.day and u.slot))
+        if act == "prepaid":
+            return u.has("prepaid") and not u.has("address")
+        return False
+
+    def _contradicts(self, u: Understanding, pending: dict) -> bool:
+        """The customer is asking for something other than what we are about to confirm."""
+        act = pending.get("action")
+        if act == "rto":
+            return any(u.has(i) for i in ("want_it", "schedule", "address", "pincode_only", "prepaid", "dispute", "far_date"))
+        if act in ("reattempt", "address_update", "prepaid"):
+            return any(u.has(i) for i in ("far_date", "not_ordered")) or (u.has("dont_want") and not u.has("want_it")) \
+                or (act != "address_update" and (u.has("address") or u.has("pincode_only")))
+        return False
+
+    def _answer_questions(self, u: Understanding, question: str = "") -> bool:
+        """Answer a question (what's inside, how much, is this real) instead of repeating ourselves."""
+        keys = [k for i, k in (("trust", "trust"), ("item_info", "item_info"), ("status_question", "status_answer")) if u.has(i)]
+        if not keys:
+            return False
+        done = self.s.setdefault("answered", [])
+        fresh = [k for k in keys if k not in done]
+        if not fresh:
+            # asked again: one plain, complete answer instead of repeating the same lines
+            self.say("reassure_repeat", question=question)
+            return True
+        start = len(self.r.replies)
+        for n, k in enumerate(fresh):
+            self.say(k, question=question if n == len(fresh) - 1 else "")
+            if k not in done:
+                done.append(k)
+        if len(self.r.replies) - start > 1:     # one message, not a burst of bubbles
+            merged = " ".join(x.strip() for x in self.r.replies[start:])
+            self.r.replies[start:] = [merged]
+        return True
 
     def _has_new_details(self, u: Understanding, pending: dict) -> bool:
         if u.has("reject_time") or u.has("far_date"):
@@ -405,7 +531,7 @@ class Engine:
         if pending.get("action") == "address_update":
             a = u.address
             return bool(a and ((a.pincode and a.pincode != pending.get("pincode")) or a.bad_pincode
-                               or (a.line1 and len(a.line1) > 4 and a.line1 != pending.get("line1"))))
+                               or (a.line1 and len(a.line1) > 4 and _norm_addr(a.line1) != _norm_addr(pending.get("line1")))))
         return bool(u.has("schedule") or u.has("address"))
 
     # -- collection -----------------------------------------------------------------
@@ -417,10 +543,19 @@ class Engine:
         if u.has("dispute"):
             self.r.events.append(("COURIER_DISPUTE", {"reason_code": self.ndr.get("reason_code")}))
             s["focus"] = "reattempt"
+            if u.has("far_date") and not self._day_in_window(u):
+                return self._far_date()
             if not (u.has("schedule") or u.has("reject_time")):
                 self.say("dispute", question=t("q_schedule", self.lang))
                 return self.r
             return self._reattempt_flow(u)
+        acting = any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "dont_want", "not_ordered",
+                                        "far_date", "reject_time"))
+        if acting:
+            self._answer_questions(u)          # "what's inside? ok send it tomorrow": answer, then act
+        if u.has("discount") and acting and not s.get("told_no_promise"):
+            s["told_no_promise"] = True
+            self.say("no_promise_short")
         pick = text.strip(" .)").lower()
         if getattr(self, "prev_asked", None) == "far_choice" and pick in ("1", "2", "3", "4"):
             choices = s.get("far_choices") or []
@@ -444,17 +579,48 @@ class Engine:
             return self._propose_rto(not_ordered=False)
         if u.has("discount") and not (u.has("schedule") or u.has("address") or u.has("prepaid")):
             return self._no_promise()
+        if u.has("prepaid") and (u.has("address") or u.has("pincode_only")) and self.allowed("address_update"):
+            s["wants_prepaid"] = True          # address first; the payment link after
+            if u.has("schedule"):
+                self._remember_schedule(u)
+            return self._address_flow(u.address or AddressParse(), text)
+        if u.has("prepaid") and PAY_QUESTION_RE.search(text) and not u.has("schedule") and self.allowed("prepaid"):
+            s["focus"] = "cod"
+            self.say("payment_options")          # "cash or UPI?" is a question, not a request to switch
+            s["asked"] = "pay_online"
+            return self.r
+        if u.has("prepaid") and u.has("schedule") and self.allowed("reattempt"):
+            s["wants_prepaid"] = True          # book the day first, then offer the online payment
+            return self._reattempt_flow(u)
         if u.has("prepaid"):
             if self.allowed("prepaid"):
                 return self._propose_prepaid()
             self.say("action_not_allowed", question=self.question())
             return self.r
+        d0 = s["draft"]
+        if s["focus"] == "address" and s.get("asked_landmark") and d0.get("line1") and d0.get("pincode") \
+                and not d0.get("landmark") and not (u.address and (u.address.pincode or u.address.bad_pincode)) \
+                and not HOUSE_MARK_RE.search(text) and not (u.has("yes") and len(text.split()) <= 3) \
+                and not (u.has("no") and len(text.split()) <= 3) and not self._has_action(u):
+            # answer to "any landmark?" that happens to mention a number or "near": it is the landmark
+            self._answer_questions(u)
+            return self._address_flow(AddressParse(landmark=self._as_landmark(text)), text)
         if u.has("address") or u.has("pincode_only") or (s["focus"] == "address" and self._address_in_progress()):
             if u.has("address") or u.has("pincode_only"):
+                if u.has("schedule") and self.allowed("address_update"):
+                    self._remember_schedule(u)   # "deliver tomorrow morning to Flat 202 ...": address first, then the day
                 return self._address_flow(u.address or AddressParse(), text)
+        if u.has("schedule") and s["focus"] == "address" and self._address_in_progress() and self.allowed("address_update") \
+                and not u.has("far_date"):
+            if s["draft"].get("line1"):
+                self._remember_schedule(u)      # "kal tak bhej do" while we still need the address: note it, finish the address
+                return self._address_flow(AddressParse(), text)
+            for k in ("pincode", "landmark"):     # only a stray pincode so far: they want a re-attempt, not a new address
+                s["draft"].pop(k, None)
+            s["focus"] = "reattempt"
         if u.has("schedule") or u.has("reject_time") or (u.has("want_it") and s["focus"] in ("reattempt", "refused", "cod")):
             return self._reattempt_flow(u)
-        if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic"):
+        if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic") and not self._has_action(u):
             # e.g. answer to "any landmark?" without address keywords
             if u.has("yes") and len(text.split()) <= 3 and not s["draft"].get("landmark"):
                 self.say("ask_landmark_text")      # "yes" is an answer, not a landmark
@@ -464,14 +630,10 @@ class Engine:
             s["focus"] = "cod"
             self.say("no_cash_offer")
             return self.r
-        if u.has("trust"):
-            self.say("trust", question=self.question())
+        if (u.has("trust") or u.has("item_info")) and self._answer_questions(u, question=self.question()):
             return self.r
         if u.has("pickup"):
             self.say("pickup", question=self.question())
-            return self.r
-        if u.has("item_info"):
-            self.say("item_info", question=self.question())
             return self.r
         if u.has("offtopic"):
             self.say("redirect", question=self.question())
@@ -480,8 +642,7 @@ class Engine:
             return self._on_bare_yes()
         if u.has("no") and s["focus"] in ("reattempt", "refused"):
             return self._propose_rto(not_ordered=False)
-        if u.has("status_question"):
-            self.say("status_answer", question=self.question())
+        if u.has("status_question") and self._answer_questions(u, question=self.question()):
             return self.r
         if u.has("greeting"):
             self.say("greeting_reply", question=self.question())
@@ -491,6 +652,7 @@ class Engine:
         if s["unknown_count"] >= 3:
             self.say("handoff_stuck")
             self.set_stage("handoff", "needs_ops")
+            s["handoff_reason"] = "stuck"
             self.r.events.append(("HANDOFF", {"reason": "could not understand"}))
             return self.r
         self.say("clarify" if s["unknown_count"] < 2 else "clarify_offer_human", question=self.question())
@@ -504,12 +666,29 @@ class Engine:
             return self._reattempt_flow(Understanding(intents=["want_it"]))
         if focus == "address":
             self.say("ask_address")
+        elif focus == "cod" and self.allowed("prepaid") and getattr(self, "prev_asked", None) == "pay_online":
+            return self._propose_prepaid()       # "yes" to "would you like to pay online?"
         elif focus == "cod" and self.allowed("prepaid"):
             self.say("no_cash_offer")
         else:
             self.s["focus"] = "reattempt"
             return self._reattempt_flow(Understanding(intents=["want_it"]))
         return self.r
+
+    @staticmethod
+    def _has_action(u: Understanding) -> bool:
+        return any(u.has(i) for i in ("schedule", "want_it", "dont_want", "not_ordered", "prepaid", "discount", "far_date",
+                                      "human", "stop", "dispute", "reject_time"))
+
+    def _remember_schedule(self, u: Understanding) -> None:
+        draft, now = self.s["draft"], self.ctx.now()
+        if u.day:
+            d = D.resolve_day(u.day, now)
+            if d and D.check_date(d, now)[0]:
+                draft["date"] = d.isoformat()
+        if u.slot:
+            draft["slot"] = u.slot
+        self.s["schedule_after_address"] = True
 
     def _day_in_window(self, u: Understanding) -> bool:
         if not u.day:
@@ -520,6 +699,13 @@ class Engine:
     def _far_date(self) -> TurnResult:
         """The customer can only take it later than we may re-attempt: say so and offer what we can do."""
         now = self.ctx.now()
+        if self.s.get("far_told"):
+            # second time: they need something we can't do on chat, so the desk decides (hold, RTO, other address)
+            self.say("far_handoff")
+            self.set_stage("handoff", "needs_ops")
+            self.r.events.append(("HANDOFF", {"reason": "wants delivery beyond the re-attempt window"}))
+            return self.r
+        self.s["far_told"] = True
         self.s["focus"] = "reattempt"
         self.s["draft"].pop("date", None)
         opts = [t("far_opt_someone", self.lang, options=_date_options(now, self.lang))]
@@ -593,6 +779,11 @@ class Engine:
                 draft["date"] = d.isoformat()
         if u.slot:
             draft["slot"] = u.slot
+        if u.has("any_day") and not draft.get("date"):
+            first = self._first_open_day(now)
+            if first:
+                draft["date"] = first.isoformat()
+                draft.setdefault("slot", "any")
         if draft.get("slot") == "any" and draft.get("date"):
             draft["slot"] = self._earliest_slot(date.fromisoformat(draft["date"]), now)
         if draft.get("date"):
@@ -638,6 +829,16 @@ class Engine:
                  slot=human_slot(draft["slot"], self.lang))
         return self.r
 
+    def _first_open_day(self, now: datetime) -> date | None:
+        excluded = self.s.get("excluded_dates", [])
+        for d in D.allowed_dates(now):
+            if d.isoformat() in excluded:
+                continue
+            if d == D.today_ist(now) and now.astimezone(D.IST).hour >= 15:
+                continue                       # too late for today's evening run
+            return d
+        return None
+
     def _earliest_slot(self, d: date, now: datetime) -> str:
         excluded = self.s.get("excluded_slots", [])
         ok = [x for x in D.SLOTS if x not in excluded] or list(D.SLOTS)
@@ -660,8 +861,10 @@ class Engine:
             return "-"
         p = AddressParse()
         from .nlu import LANDMARK_PREFIX, LANDMARK_SUFFIX
-        m = LANDMARK_PREFIX.match(text.strip()) or LANDMARK_SUFFIX.match(text.strip())
-        p.landmark = (m.group(1) if m else text).strip(" .")
+        from .nlu import clean_landmark
+        txt = clean_landmark(text)
+        m = LANDMARK_PREFIX.match(txt) or LANDMARK_SUFFIX.match(txt)
+        p.landmark = (m.group(1) if m else txt).strip(" .")
         return p.landmark
 
     def _address_flow(self, a: AddressParse, text: str) -> TurnResult:
@@ -821,4 +1024,29 @@ class Engine:
             self.say("done_prepaid", link_line=link_line)
         elif action == "rto":
             self.say("done_rto")
+        self._followup(action)
         return self.r
+
+    def _followup(self, action: str) -> None:
+        """A second step the customer already asked for: the day after an address change, online payment after booking."""
+        s, draft = self.s, self.s["draft"]
+        if action == "address_update" and s.pop("schedule_after_address", False) and self.allowed("reattempt"):
+            if draft.get("date") and draft.get("slot") and draft["slot"] != "any":
+                s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
+                self.set_stage("confirm", "in_progress")
+                self.say("confirm_reattempt", date=human_date(date.fromisoformat(draft["date"]), self.lang),
+                         slot=human_slot(draft["slot"], self.lang))
+            else:
+                self.set_stage("collect", "in_progress")
+                s["focus"] = "reattempt"
+                self._reattempt_flow(Understanding(intents=["want_it"]))
+        elif action == "address_update" and s.pop("wants_prepaid", False) and self.allowed("prepaid") \
+                and str(self.ndr.get("payment_mode") or "").upper() == "COD":
+            s["pending"] = {"action": "prepaid"}
+            self.set_stage("confirm", "in_progress")
+            self.say("confirm_prepaid")
+        elif action == "reattempt" and s.pop("wants_prepaid", False) and self.allowed("prepaid") \
+                and str(self.ndr.get("payment_mode") or "").upper() == "COD":
+            s["pending"] = {"action": "prepaid"}
+            self.set_stage("confirm", "in_progress")
+            self.say("confirm_prepaid")

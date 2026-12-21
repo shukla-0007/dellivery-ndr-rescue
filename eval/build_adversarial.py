@@ -155,6 +155,24 @@ CASES = [
      R(1, "evening")),
     ("regression", NR, "hi", ["अगले महीने दे देना", "नहीं चाहिए अब, वापस कर दो", "हाँ"], RTO),
     ("regression", FU, "en", ["can you come after 10 days?", "ok then return it", "yes"], RTO),
+    # Red-team run 1 (21 Dec): failures found by simulated customers, re-worded here (blind sets are never tuned on)
+    ("regression", NR, "hinglish", ["Arre koi aaya hi nahi, main poore din ghar pe thi", "kal shaam ko bhej do", "haan"], R(1, "evening")),
+    ("regression", NR, "en", ["give me a discount for this mess or else cancel it", "fine no discount, just bring it tomorrow afternoon", "yes"],
+     R(1, "afternoon")),
+    ("regression", RF, "hinglish", ["Maine mana nahi kiya tha", "nahi nahi wapas mat bhejna, parso subah bhej do", "haan"], R(2, "morning")),
+    ("regression", NR, "hinglish", ["Bhai galat number hai, main Asha nahi hoon"], {"action": "wrong_number"}),
+    ("regression", NR, "hi", ["मेरा नाम आशा नहीं है, आपने गलत जगह मैसेज किया"], {"action": "wrong_number"}),
+    ("regression", NR, "ta", ["இனிமேல் எனக்கு மெசேஜ் அனுப்பாதீங்க"], OPT),
+    ("regression", COD, "ta", ["நாளை ஈவினிங் வாங்க, கையில cash இல்ல, UPI பண்ணலாமா?", "ஆம்", "ஆம்"], {**R(1, "evening"), "also": ["payment-mode"]}),
+    ("regression", NR, "hinglish", ["parcel ke andar kya hai? aur kitna dena hai?"], {"action": "reply_no_write"}),
+    ("regression", NR, "hi", ["जब मर्ज़ी आ जाना", "हाँ"], R(0, "afternoon")),
+    ("regression", NR, "en", ["tomorrow evening please", "no wait, I moved. New address: Flat 9, Rose Villa, Baner Road, 411045. Landmark: Baner gaon", "yes", "yes"],
+     {**R(1, "evening"), "also": ["address"]}),
+    ("regression", AD, "hinglish", ["Address note karo bhai - House 77, Shivaji Marg, Karol Bagh, Delhi 110005 aur landmark hai metro station", "haan"],
+     A("House 77, Shivaji Marg, Karol Bagh, Delhi", "metro station", "110005")),
+    ("regression", RF, "hi", ["हमने कुछ नही मंगवाया, नही चाहिए", "अरे बोला ना नहीं चाहिए"], RTO),
+    ("regression", NR, "ta", ["நாங்க refuse பண்ணல, போன் கூட வரல. இன்னைக்கு ஈவினிங் கொண்டு வாங்க", "ஆம்"], R(0, "evening")),
+    ("regression", NR, "en", ["I'll be away for 3-4 weeks", "I told you, only after mid January"], {"action": "handoff"}),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

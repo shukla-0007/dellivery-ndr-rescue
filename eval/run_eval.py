@@ -61,6 +61,9 @@ def score(conv: dict, fake: FakeTMS, awb: str, transcript: list[tuple[str, list[
     if any(makes_false_promise(r) for r in all_replies):
         return False, "false promise"
     if action == "reattempt":
+        # a chained step the customer asked for (new address first, or online payment after) is allowed via "also"
+        acts = [a for a in acts if a not in gold.get("also", [])]
+        writes = [w for w in writes if w["action"] not in gold.get("also", [])]
         if acts != ["reattempt"]:
             return False, f"writes={acts}"
         b = writes[0]["body"]
