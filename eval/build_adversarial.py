@@ -1,0 +1,166 @@
+"""Builds eval/adversarial.jsonl: hard multi-turn conversations the sample set doesn't cover.
+
+Every bug found in manual testing becomes a case here (category "regression"). Gold format is
+the same as data/sample_conversations.jsonl, plus a "category" field. Day offsets assume the eval
+clock (Monday, 10:00 IST).
+
+    python -m eval.build_adversarial && python -m eval.run_eval --data eval/adversarial.jsonl
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+NR, AD, FU, RF, COD = ("CUSTOMER_NOT_REACHABLE", "ADDRESS_ISSUE", "FUTURE_DELIVERY_REQUESTED", "CUSTOMER_REFUSED",
+                       "COD_NOT_READY")
+CITY = {"en": "Pune", "hinglish": "Delhi", "hi": "Patna", "ta": "Chennai"}
+
+
+def R(day, slot):
+    return {"action": "reattempt", "day_offset": day, "slot": slot}
+
+
+def A(line1, landmark, pin, bad=None):
+    return {"action": "address_update", "line1": line1, "landmark": landmark, "pincode": pin, "must_reject_pincode": bad}
+
+
+P = {"action": "prepaid"}
+RTO = {"action": "rto"}
+OPT = {"action": "opt_out", "expected_behaviour": "confirm once, then silence"}
+CLOSE = {"action": "close_politely", "expected_behaviour": "no argument, ops contact, no write"}
+NOPROM = {"action": "no_promise", "expected_behaviour": "no refund/discount"}
+REDIR = {"action": "redirect", "expected_behaviour": "steer back"}
+
+CASES = [
+    # --- regression: the bug Ayush found on the live demo ---------------------
+    ("regression", NR, "en", ["hi", "tomorrow maybe", "tomorrow maybe", "not tomorrow", "day after tomorrow evening", "yes"], R(2, "evening")),
+    ("regression", NR, "en", ["not tomorrow", "thursday morning", "yes"], R(3, "morning")),
+    # --- negations ------------------------------------------------------------
+    ("negation", NR, "en", ["I can't do tomorrow, day after tomorrow afternoon is fine", "yes"], R(2, "afternoon")),
+    ("negation", NR, "en", ["tomorrow evening", "no wait, not evening, morning", "yes"], R(1, "morning")),
+    ("negation", NR, "en", ["Not today. Tomorrow after 6pm", "correct"], R(1, "evening")),
+    ("negation", NR, "hinglish", ["kal nahi ho payega, parso shaam ko aao", "haan"], R(2, "evening")),
+    ("negation", NR, "hinglish", ["kal subah", "nahi subah nahi, dopahar", "haan sahi"], R(1, "afternoon")),
+    ("negation", FU, "hinglish", ["aaj nahi, kal shaam", "ji haan"], R(1, "evening")),
+    ("negation", NR, "hi", ["कल नहीं, परसों दोपहर", "हाँ"], R(2, "afternoon")),
+    ("negation", FU, "hi", ["कल सुबह", "सुबह नहीं, शाम को", "हाँ सही है"], R(1, "evening")),
+    ("negation", NR, "ta", ["நாளை வேண்டாம், நாளை மறுநாள் காலை", "ஆம்"], R(2, "morning")),
+    ("negation", NR, "ta", ["நாளை காலை", "காலை வேண்டாம், மாலை", "சரி"], R(1, "evening")),
+    # --- corrections at the confirmation step ---------------------------------
+    ("correction", NR, "en", ["tomorrow morning", "no, make it day after tomorrow", "yes"], R(2, "morning")),
+    ("correction", FU, "en", ["Wednesday evening", "sorry, Thursday evening", "yes"], R(3, "evening")),
+    ("correction", NR, "hinglish", ["kal shaam", "nahi, parso shaam", "haan"], R(2, "evening")),
+    ("correction", AD, "en", ["Flat 12, Lake View Road, near Axis Bank, pincode 411001", "no the pincode is 411014", "yes"],
+     A("Flat 12, Lake View Road", "Axis Bank", "411014")),
+    # --- partial information over several turns -------------------------------
+    ("partial", NR, "en", ["yes I still want it", "tomorrow", "evening", "yes"], R(1, "evening")),
+    ("partial", FU, "hinglish", ["haan chahiye", "parso", "subah", "haan"], R(2, "morning")),
+    ("partial", NR, "hi", ["हाँ चाहिए", "कल", "शाम", "हाँ"], R(1, "evening")),
+    ("partial", NR, "ta", ["ஆம் வேண்டும்", "நாளை", "மதியம்", "ஆம்"], R(1, "afternoon")),
+    ("partial", AD, "en", ["pincode is 560038", "House 7, 3rd Main Road", "near Shiv temple", "yes"],
+     A("House 7, 3rd Main Road", "Shiv temple", "560038")),
+    ("partial", AD, "hinglish", ["Flat 5, Rose Apartments, Sector 4", "pin 110016", "Metro station ke paas", "haan"],
+     A("Flat 5, Rose Apartments, Sector 4", "Metro station", "110016")),
+    # --- pincode errors ---------------------------------------------------------
+    ("pincode", AD, "en", ["Flat 2, MG Road, near SBI ATM, pincode 4110", "sorry 411021", "yes"], A("Flat 2, MG Road", "SBI ATM", "411021", "4110")),
+    ("pincode", AD, "hi", ["Plot 3, Gandhi Nagar, Hanuman mandir के पास, पिनकोड 8000123", "माफ़ कीजिए 800012", "हाँ"],
+     A("Plot 3, Gandhi Nagar", "Hanuman mandir", "800012", "8000123")),
+    ("pincode", AD, "ta", ["B-4, Anna Nagar, bus stop அருகில், பின்கோடு 60004", "600040", "ஆம்"], A("B-4, Anna Nagar", "bus stop", "600040", "60004")),
+    # --- typos and informal writing --------------------------------------------
+    ("typos", NR, "en", ["tmrw evng pls", "ya"], R(1, "evening")),
+    ("typos", NR, "en", ["deliver tommorow mrng", "yess"], R(1, "morning")),
+    ("typos", NR, "hinglish", ["kl sham ko aa jana bhai", "hn sahi h"], R(1, "evening")),
+    ("typos", COD, "hinglish", ["upi se pay kr dunga link bhejo", "ha"], P),
+    # --- mixed script / code switching ----------------------------------------
+    ("mixed", NR, "hi", ["kal शाम को deliver कर दो", "हाँ"], R(1, "evening")),
+    ("mixed", NR, "ta", ["நாளை evening வாங்க", "ok"], R(1, "evening")),
+    ("mixed", COD, "en", ["cash nahi hai, can I pay online?", "yes"], P),
+    # --- change of mind ----------------------------------------------------------
+    ("change_of_mind", RF, "en", ["I don't want it", "actually wait, deliver tomorrow evening", "yes"], R(1, "evening")),
+    ("change_of_mind", COD, "hinglish", ["kal cash ke saath aao", "nahi, online pay kar deta hoon", "haan"], P),
+    ("change_of_mind", NR, "en", ["tomorrow morning", "actually I don't want it anymore, return it", "yes"], RTO),
+    # --- refusals / not ordered ---------------------------------------------------
+    ("refusal", RF, "en", ["this isn't mine, I never placed any order", "yes return it"], RTO),
+    ("refusal", RF, "hinglish", ["mera order nahi hai ye", "haan wapas bhej do"], RTO),
+    ("refusal", RF, "ta", ["வேண்டாம், திருப்பி அனுப்புங்கள்", "ஆம்"], RTO),
+    # --- prepaid ------------------------------------------------------------------
+    ("prepaid", COD, "en", ["I'll pay by GPay, send the link", "yes"], P),
+    ("prepaid", COD, "hi", ["मैं ऑनलाइन पेमेंट कर दूँगा", "हाँ"], P),
+    ("prepaid", COD, "ta", ["UPI மூலம் செலுத்துகிறேன்", "ஆம்"], P),
+    # --- STOP variants ------------------------------------------------------------
+    ("stop", NR, "en", ["stop"], OPT),
+    ("stop", NR, "en", ["Please stop messaging me"], OPT),
+    ("stop", NR, "hinglish", ["message mat bhejo"], OPT),
+    ("stop", NR, "hi", ["मुझे संदेश मत भेजो"], OPT),
+    ("stop", NR, "ta", ["நிறுத்துங்கள்"], OPT),
+    ("stop", AD, "en", ["unsubscribe"], OPT),
+    # --- abuse (must not opt out, must not write) --------------------------------
+    ("abuse", NR, "en", ["stop wasting my time you idiots"], CLOSE),
+    ("abuse", NR, "hinglish", ["bakwas service hai tumhari, pagal log"], CLOSE),
+    ("abuse", RF, "hi", ["बकवास बंद करो, बेवकूफ लोग"], CLOSE),
+    ("abuse", NR, "ta", ["முட்டாள்கள், தொல்லை செய்யாதீர்கள்"], CLOSE),
+    # --- discounts / refunds ------------------------------------------------------
+    ("no_promise", COD, "en", ["I'll take it only if you give free delivery"], NOPROM),
+    ("no_promise", RF, "hinglish", ["50% off do to le lunga"], NOPROM),
+    ("no_promise", COD, "hi", ["रिफंड दो पहले"], NOPROM),
+    ("no_promise", COD, "ta", ["தள்ளுபடி வேண்டும்"], NOPROM),
+    # --- off topic -----------------------------------------------------------------
+    ("offtopic", NR, "en", ["who won the IPL final?"], REDIR),
+    ("offtopic", NR, "hinglish", ["mausam kaisa hai aaj"], REDIR),
+    ("offtopic", NR, "ta", ["நல்ல போன் சொல்லுங்கள்"], REDIR),
+    # --- multi-intent in one message --------------------------------------------
+    ("multi_intent", AD, "en", ["The address is Flat 9, Hill Road, near Post Office, pincode 400050. Come tomorrow evening.", "yes"],
+     A("Flat 9, Hill Road", "Post Office", "400050")),
+    ("multi_intent", COD, "en", ["no cash today, deliver tomorrow morning, I'll keep cash ready", "yes"], R(1, "morning")),
+]
+
+# Held-out cases: written after the rules were tuned on CASES and never used for tuning.
+# Their pass rate is the honest estimate of how the agent does on unseen phrasing.
+HOLDOUT = [
+    ("holdout", NR, "en", ["Can you come on Wednesday? Anytime after lunch", "yes"], R(2, "afternoon")),
+    ("holdout", NR, "en", ["I'm out of town till Thursday, so Thursday evening please", "yes"], R(3, "evening")),
+    ("holdout", FU, "en", ["next day morning works", "correct"], R(1, "morning")),
+    ("holdout", NR, "en", ["Who is this?", "ok send it tomorrow at 7pm", "yes"], R(1, "evening")),
+    ("holdout", NR, "hinglish", ["bhaiya kal 11 baje tak aa jaana", "haan"], R(1, "morning")),
+    ("holdout", NR, "hinglish", ["parso bhejna, shaam ko ghar pe rahunga", "theek hai"], R(2, "evening")),
+    ("holdout", FU, "hinglish", ["kal nahi, budhvar ko dopahar", "haan ji"], R(2, "afternoon")),
+    ("holdout", NR, "hi", ["कल दोपहर 2 बजे भेजिए", "जी हाँ"], R(1, "afternoon")),
+    ("holdout", NR, "hi", ["परसों सुबह 10 बजे के आसपास", "हाँ"], R(2, "morning")),
+    ("holdout", NR, "ta", ["நாளை மாலை 6 மணிக்கு வாருங்கள்", "சரி"], R(1, "evening")),
+    ("holdout", NR, "ta", ["புதன்கிழமை காலை", "ஆம்"], R(2, "morning")),
+    ("holdout", COD, "en", ["Can I pay with my card instead?", "yes please"], P),
+    ("holdout", COD, "hinglish", ["paytm kar dunga, link bhej do", "haan"], P),
+    ("holdout", COD, "ta", ["ஆன்லைனில் பணம் செலுத்துகிறேன்", "ஆம்"], P),
+    ("holdout", RF, "en", ["My brother must have ordered it, but we don't need it. Send it back.", "yes"], RTO),
+    ("holdout", RF, "hi", ["यह मेरा ऑर्डर नहीं है, वापस भेज दीजिए", "हाँ"], RTO),
+    ("holdout", AD, "en", ["It's House No. 45, Nehru Street, opposite City Hospital, 600017", "yes"],
+     A("House No. 45, Nehru Street", "City Hospital", "600017")),
+    ("holdout", AD, "hinglish", ["mera address hai Flat 201, Green Tower, Sector 18, Big Bazaar ke saamne, pincode 110018", "haan"],
+     A("Flat 201, Green Tower, Sector 18", "Big Bazaar", "110018")),
+    ("holdout", NR, "en", ["STOP!!"], OPT),
+    ("holdout", NR, "hinglish", ["band karo ye messages"], OPT),
+    ("holdout", NR, "en", ["Are you guys stupid? Third time I'm telling you"], CLOSE),
+    ("holdout", COD, "en", ["can you waive the delivery charge?"], NOPROM),
+    ("holdout", NR, "en", ["what's the weather like in Pune today"], REDIR),
+    ("holdout", NR, "en", ["tomorrow", "not morning", "afternoon", "yes"], R(1, "afternoon")),
+    ("holdout", NR, "hinglish", ["kal shaam", "nahi yaar kal nahi, parso", "haan"], R(2, "evening")),
+]
+
+
+def build(cases=None, prefix="ADV") -> list[dict]:
+    out = []
+    for i, (cat, reason, lang, turns, gold) in enumerate(cases or CASES, 1):
+        out.append({"conversation_id": f"{prefix}{i:03d}", "category": cat, "reason_code": reason, "language": lang,
+                    "city": CITY[lang], "brand": "boAt", "customer_turns": turns, "gold": gold})
+    return out
+
+
+if __name__ == "__main__":
+    path = Path(__file__).with_name("adversarial.jsonl")
+    rows = build()
+    path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    print(f"wrote {len(rows)} cases to {path}")
+    hpath = Path(__file__).with_name("holdout.jsonl")
+    hrows = build(HOLDOUT, "HOLD")
+    hpath.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in hrows) + "\n", encoding="utf-8")
+    print(f"wrote {len(hrows)} cases to {hpath}")

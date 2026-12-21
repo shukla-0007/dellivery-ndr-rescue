@@ -71,7 +71,8 @@ STOP_PATTERNS = [
     r"\bstop\s+(?:messag|texting|sending|send|bhejna|bhejo|msg|contact|calling|whatsapp|spamming)",
     r"\b(?:don'?t|do not|never)\s+(?:message|text|contact|whatsapp|msg)\s+me",
     r"\bunsubscribe\b", r"\bopt[\s-]?out\b",
-    r"(?:message|msg|messages|sms)\s+(?:bhejna\s+)?band\s+karo", r"bhejna\s+band", r"message\s+mat\s+(?:bhejo|karo)",
+    r"(?:message|msg|messages|sms)\s+(?:bhejna\s+)?band\s+karo", r"band\s+karo\s+(?:ye\s+|yeh\s+)?(?:message|msg|sms)",
+    r"(?:message|msg|messages|sms)\s+(?:mat|na)\s+(?:bhejo|karo)", r"bhejna\s+band", r"message\s+mat\s+(?:bhejo|karo)",
     r"मैसेज\s*(?:भेजना\s*)?बंद", r"संदेश\s*(?:भेजना\s*)?बंद", r"मैसेज\s*मत", r"संदेश\s*मत\s*भेज",
     r"செய்தி\s*அனுப்ப\s*வேண்டாம்", r"மெசேஜ்\s*அனுப்ப\s*வேண்டாம்", r"நிறுத்து",
 ]
@@ -112,7 +113,8 @@ NO_CASH_PATTERNS = [
 
 NOT_ORDERED_PATTERNS = [
     r"\bnever ordered", r"\bdid ?n[o']?t order", r"\bdid not order", r"\bnot ordered", r"\bdidnt order",
-    r"\bnot my order", r"\bwrong (?:order|parcel|package)", r"\border (?:hi )?nahi kiya", r"\border nhi kiya",
+    r"\bnot my order", r"\bnever placed", r"\bdidn'?t place", r"\bisn'?t mine\b", r"\bnot mine\b", r"\bmera nahi\b",
+    r"\bmera order nahi", r"\bnot for me\b", r"\bwrong person\b", r"\bwrong (?:order|parcel|package)", r"\border (?:hi )?nahi kiya", r"\border nhi kiya",
     r"\bmaine (?:koi )?order nahi", r"\bmera order nahi",
     r"ऑर्डर नहीं किया", r"आर्डर नहीं किया", r"मंगवाया नहीं", r"मैंने .*नहीं मंगाया",
     r"ஆர்டர் செய்யவில்லை", r"ஆர்டர் பண்ணல", r"நான் ஆர்டர் செய்ய",
@@ -127,9 +129,9 @@ DONT_WANT_PATTERNS = [
 ]
 
 YES_PATTERNS = [
-    r"^(?:yes|yeah|yep|yup|ya|yah|ok|okay|okk|k|sure|correct|right|confirm|confirmed|done|fine|perfect|haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|chalega|ho gaya)\b",
+    r"^(?:yes+|yeah|yea|yep|yup|ya+|yah|ok+|okay|okey|k|sure|hn|hnji|han ji|hanji|correct|right|confirm|confirmed|done|fine|perfect|haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|chalega|ho gaya)\b",
     r"\b(?:yes|correct|confirmed?|that'?s right|sounds good|go ahead|absolutely)\b",
-    r"\b(?:haan|haa|han)\b.*\b(?:sahi|theek|thik|correct|ok)\b", r"\bsahi hai\b", r"\btheek hai\b", r"\bthik hai\b",
+    r"\b(?:haan|haa|han)\b.*\b(?:sahi|theek|thik|correct|ok)\b", r"\bsahi hai\b", r"\bsahi h\b", r"\bthik h\b", r"\btheek h\b", r"\btheek hai\b", r"\bthik hai\b",
     r"^हाँ", r"^हां", r"^जी", r"सही है", r"ठीक है", r"बिल्कुल", r"^ओके",
     r"^ஆம்", r"^ஆமா", r"சரி", r"ஓகே", r"உறுதி",
 ]
@@ -194,11 +196,11 @@ DAY_OFFSET_PATTERNS: list[tuple[int, list[str]]] = [
          r"आज", r"இன்று", r"இன்னைக்கு"]),
 ]
 SLOT_PATTERNS: dict[str, list[str]] = {
-    "morning": [r"\bmorning\b", r"\bmorn\b", r"\bsubah\b", r"\bsubha\b", r"\bsuba\b", r"सुबह", r"காலை",
+    "morning": [r"\bmorning\b", r"\bmorn\b", r"\bmrng\b", r"\bmorng\b", r"\bmng\b", r"\bmornin\b", r"\bsubah\b", r"\bsubha\b", r"\bsuba\b", r"सुबह", r"காலை",
                 r"\b(?:9|10|11)\s*(?:am|a\.m\.)", r"\bbefore (?:noon|12)", r"\bearly\b"],
-    "afternoon": [r"\bafternoon\b", r"\bnoon\b", r"\blunch\b", r"\bdopahar\b", r"\bdopehar\b", r"\bdophar\b",
+    "afternoon": [r"\bafternoon\b", r"\bnoon\b", r"\baftn\b", r"\baftrnoon\b", r"\bafter noon\b", r"\blunch\b", r"\bdopahar\b", r"\bdopehar\b", r"\bdophar\b",
                   r"दोपहर", r"மதியம்", r"\b(?:12|1|2|3|4)\s*(?:pm|p\.m\.)", r"\bafter lunch\b"],
-    "evening": [r"\bevening\b", r"\beve\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
+    "evening": [r"\bevening\b", r"\beve\b", r"\bevng\b", r"\beveng\b", r"\bevnin?g?\b", r"\beveninng\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
                 r"शाम", r"रात", r"மாலை", r"இரவு", r"\b(?:5|6|7|8)\s*(?:pm|p\.m\.)", r"\bafter (?:office|work)\b"],
 }
 MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
@@ -237,8 +239,33 @@ def extract_day(text: str) -> DayRef | None:
     return None
 
 
+HOUR_RE = re.compile(r"(?<![\d:/-])(\d{1,2})(?::\d{2})?\s*(am|a\.m\.|pm|p\.m\.|baje|बजे|மணி|o'?clock|hrs?)", re.I)
+
+
+def _slot_from_hour(text: str) -> str | None:
+    m = HOUR_RE.search(text)
+    if not m:
+        return None
+    h, unit = int(m.group(1)), m.group(2).lower()
+    if unit.startswith("p") and h < 12:
+        h += 12
+    elif unit.startswith("a") and h == 12:
+        h = 0
+    elif not unit.startswith(("a", "p")) and 1 <= h <= 6:
+        h += 12  # "3 baje" / "6 மணி" means afternoon/evening in delivery talk
+    if 6 <= h < 12:
+        return "morning"
+    if 12 <= h < 16:
+        return "afternoon"
+    if 16 <= h <= 21:
+        return "evening"
+    return None
+
+
 def extract_slot(text: str) -> str | None:
     found = [slot for slot, pats in SLOT_PATTERNS.items() if _has(text, pats)]
+    if not found:
+        return _slot_from_hour(text)
     if len(found) == 1:
         return found[0]
     if "tonight" in text.lower():
@@ -317,7 +344,9 @@ def _strip_preamble(text: str) -> str:
         if re.search(r"\d", head) or not PREAMBLE_HINTS.search(head):
             break
         t = t[m.end():].strip()
-    t = re.sub(r"^(?:it is|it's|its|the address is|address is|new address is|correct address is|address:)\s*", "", t,
+    t = re.sub(r"^(?:it is|it's|its|the address is|address is|new address is|correct address is|address:|"
+               r"my address is|mera address(?: hai)?|mera pata(?: hai)?|address hai|naya address(?: hai)?|"
+               r"मेरा पता(?: है)?|पता है|என் முகவரி)\s*:?\s*", "", t,
                flags=re.I)
     return t
 
@@ -348,6 +377,11 @@ def parse_address(text: str) -> AddressParse:
             continue
         if FILLER_RE.fullmatch(p_clean):
             continue
+        if not re.search(r"\d", p_clean) and (extract_day(p_clean) or extract_slot(p_clean)):
+            # "... pincode 400050. Come tomorrow evening": keep scheduling words out of the address
+            p_clean = re.split(r"[.!?।]\s*", p_clean)[0].strip()
+            if not p_clean or extract_day(p_clean) or extract_slot(p_clean):
+                continue
         line_parts.append(p_clean)
     if line_parts and not any(re.search(r"\d", x) or ADDRESS_WORD_RE.search(x) for x in line_parts):
         line_parts = []
@@ -364,6 +398,17 @@ def looks_like_address(text: str) -> bool:
 # ---------------------------------------------------------------------------
 # Intent classification
 # ---------------------------------------------------------------------------
+NEGATION_RE = re.compile(
+    r"\b(?:not|no|never|can'?t|cannot|won'?t|isn'?t|doesn'?t|don'?t|busy|unavailable|nahi|nahin|nhi|na|mat|"
+    r"mushkil|nai)\b|not possible|won't be|नहीं|नही|मत|मुश्किल|இல்லை|வேண்டாம்|முடியாது|இயலாது|வர வேண்டாம்",
+    re.I)
+CLAUSE_SPLIT_RE = re.compile(r"[,.;!?।\n]+|\s(?:but|lekin|par|magar|instead|rather|ஆனால்|लेकिन|पर|बल्कि)\s", re.I)
+
+
+def split_clauses(text: str) -> list[str]:
+    return [c.strip() for c in CLAUSE_SPLIT_RE.split(text) if c and c.strip()]
+
+
 @dataclass
 class Understanding:
     intents: list[str] = field(default_factory=list)
@@ -371,6 +416,9 @@ class Understanding:
     slot: str | None = None
     address: AddressParse | None = None
     language: str = "en"
+    not_day: DayRef | None = None      # a day the customer ruled out ("not tomorrow", "kal nahi")
+    not_slot: str | None = None        # a time the customer ruled out ("not morning")
+    uncertain: bool = False            # rules are unsure; worth asking the LLM if one is configured
 
     def has(self, intent: str) -> bool:
         return intent in self.intents
@@ -392,18 +440,30 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("human")
     if _has(t, DISCOUNT_PATTERNS):
         u.intents.append("discount")
+    time_neg_clauses = [c for c in split_clauses(t) if NEGATION_RE.search(c) and (extract_day(c) or extract_slot(c))]
+    t_wo_time_neg = t
+    for c in time_neg_clauses:
+        t_wo_time_neg = t_wo_time_neg.replace(c, " ")
     if _has(t, NOT_ORDERED_PATTERNS):
         u.intents.append("not_ordered")
-    elif _has(t, DONT_WANT_PATTERNS) and not _has(t, [r"\bdon'?t want (?:to )?(?:pay )?cash", r"cash nahi"]):
+    elif _has(t_wo_time_neg, DONT_WANT_PATTERNS) and not _has(t, [r"\bdon'?t want (?:to )?(?:pay )?cash", r"cash nahi"]):
         u.intents.append("dont_want")
     if _has(t, PREPAID_PATTERNS) or (_has(t, NO_CASH_PATTERNS) and _has(t, [r"online", r"upi", r"link", r"pay"])):
         u.intents.append("prepaid")
     elif _has(t, NO_CASH_PATTERNS):
         u.intents.append("no_cash")
-    u.day = extract_day(t)
-    u.slot = extract_slot(t)
+    for clause in split_clauses(t):
+        d, sl = extract_day(clause), extract_slot(clause)
+        if NEGATION_RE.search(clause):
+            u.not_day = u.not_day or d
+            u.not_slot = u.not_slot or sl
+        else:
+            u.day = u.day or d
+            u.slot = u.slot or sl
     if u.day or u.slot:
         u.intents.append("schedule")
+    if u.not_day or u.not_slot:
+        u.intents.append("reject_time")
     if looks_like_address(t) or re.search(PIN_LABEL, t, re.I):
         u.address = parse_address(t)
         u.intents.append("address")

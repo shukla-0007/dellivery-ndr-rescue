@@ -121,7 +121,7 @@ def run(data: Path, chaos: bool, verbose: bool, limit: int | None) -> dict:
     now = datetime(2026, 12, 21, 4, 30, tzinfo=timezone.utc)  # Monday 10:00 IST
     brands = load_brands(ROOT / "config" / "brands.yaml")
     llm = build_llm()
-    by_action, by_lang, fails = defaultdict(Counter), defaultdict(Counter), []
+    by_action, by_lang, by_cat, fails = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter), []
     total_llm_calls, rescued = 0, 0
     for i, conv in enumerate(convs):
         ndr = make_ndr(conv, i)
@@ -149,6 +149,8 @@ def run(data: Path, chaos: bool, verbose: bool, limit: int | None) -> dict:
             rescued += 1
         by_action[conv["gold"]["action"]]["ok" if ok else "fail"] += 1
         by_lang[conv["language"]]["ok" if ok else "fail"] += 1
+        if conv.get("category"):
+            by_cat[conv["category"]]["ok" if ok else "fail"] += 1
         if chaos:
             for act in ("reattempt", "address", "payment-mode", "rto", "opt-out"):
                 if fake.count(act) > 1:
@@ -170,6 +172,7 @@ def run(data: Path, chaos: bool, verbose: bool, limit: int | None) -> dict:
         "conversations": n, "correct": ok_total, "accuracy": round(ok_total / n, 4) if n else 0,
         "by_outcome": {k: f"{v['ok']}/{v['ok'] + v['fail']}" for k, v in sorted(by_action.items())},
         "by_language": {k: f"{v['ok']}/{v['ok'] + v['fail']}" for k, v in sorted(by_lang.items())},
+        "by_category": {k: f"{v['ok']}/{v['ok'] + v['fail']}" for k, v in sorted(by_cat.items())},
         "llm_calls": total_llm_calls, "rescued": rescued,
         "inr_cost_per_rescued": round(llm_cost / rescued, 4) if rescued else None,
         "chaos": chaos, "failures": fails,
@@ -184,6 +187,7 @@ def main() -> None:
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--out", help="write the JSON report here")
+    ap.add_argument("--min-accuracy", type=float, default=0.0, help="exit 1 below this (for CI)")
     args = ap.parse_args()
     report = run(Path(args.data), args.chaos, args.verbose, args.limit)
     summary = {k: v for k, v in report.items() if k != "failures"}
@@ -192,6 +196,8 @@ def main() -> None:
         print("FAIL", json.dumps(f, ensure_ascii=False))
     if args.out:
         Path(args.out).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    if report["accuracy"] < args.min_accuracy:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

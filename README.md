@@ -45,15 +45,33 @@ uvicorn app.main:app --reload
 # open http://localhost:8000/ops  → "New demo NDR" opens a customer chat
 ```
 
-## Tests and eval
+## Guardrails, tests and evals
+
+**Guardrails (in code, whatever proposed the outcome):** dates must be today to +3 days IST and not Sunday; a rejected day or time ("not tomorrow", "kal nahi", "कल नहीं", "நாளை வேண்டாம்") is never booked; pincodes must be 6 digits and serviceable; only the brand's allowed actions; the customer must confirm the read-back before any write; STOP, abuse and discount requests are decided by rules and can't be overridden by the LLM; LLM output must match a strict JSON schema; every reply passes a no-promise check; the same reply three times in a row hands the chat to the desk.
 
 ```bash
-pytest -q                           # TMS client under faults, agent flows, API + eval hooks
-python -m eval.run_eval             # 300 sample conversations, outcome accuracy, ₹ per rescue
-python -m eval.run_eval --chaos     # same with 15% 500s, 30% lost write responses, 5% 429s
+pytest -q                                                   # 43 tests: TMS faults, agent flows, negation, LLM schema, API hooks
+python -m eval.run_eval                                     # 300 sample conversations
+python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
+python -m eval.build_adversarial                            # regenerates the two sets below
+python -m eval.run_eval --data eval/adversarial.jsonl       # 60 hard cases, pass rate per category
+python -m eval.run_eval --data eval/holdout.jsonl           # 25 cases never used for tuning
+python -m eval.live_eval --base https://<app> --key <tms key> --limit 10   # same, against the deployed app + real TMS
 ```
 
-Current result (rules only, no LLM): **300/300 correct**, in all four languages, also under `--chaos`, with zero double writes. Cost per rescued shipment: **₹0** (no LLM calls).
+All of these run in GitHub Actions on every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)). Every bug found becomes a `regression` case in `eval/build_adversarial.py`.
+
+| Set | Rules only |
+|---|---|
+| 300 samples | 300/300 (also under `--chaos`, zero double writes) |
+| Adversarial (60) | 60/60 after fixes |
+| Held-out (25) | 22/25 on first run (88%); the 3 misses were fixed afterwards, so this set is no longer blind |
+
+Cost per rescued shipment: **₹0** with rules only. With the Gemini free tier it is still ₹0 within the free quota.
+
+## Optional LLM (free Gemini key)
+
+Set `LLM_PROVIDER=gemini` and `LLM_API_KEY=<AI Studio key>`. The rules still run first on every message; Gemini is asked only when the rules are unsure (unknown text, conflicting intents, an unclear answer to a yes/no question, long free-form messages). It sees PII-masked text only and its JSON is validated before use. If the quota runs out, the agent keeps working on rules.
 
 ## Test hooks (enabled with `EVAL_HOOKS_ENABLED=true`)
 

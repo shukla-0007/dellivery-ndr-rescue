@@ -78,6 +78,18 @@ T: dict[str, dict[str, str]] = {
         "hi": "ज़रूर। कौन सा दिन ठीक रहेगा: {options}?",
         "ta": "சரி. எந்த நாள் வசதி: {options}?",
     },
+    "ask_day_other": {
+        "en": "No problem. Which other day works for you: {options}?",
+        "hinglish": "Koi baat nahi. Kaunsa doosra din theek rahega: {options}?",
+        "hi": "कोई बात नहीं। कौन सा दूसरा दिन ठीक रहेगा: {options}?",
+        "ta": "பரவாயில்லை. வேறு எந்த நாள் வசதி: {options}?",
+    },
+    "ask_slot_other": {
+        "en": "No problem. Which time works instead on {date}: {options}?",
+        "hinglish": "Koi baat nahi. {date} ko kaunsa time theek rahega: {options}?",
+        "hi": "कोई बात नहीं। {date} को कौन सा समय ठीक रहेगा: {options}?",
+        "ta": "பரவாயில்லை. {date} அன்று எந்த நேரம் வசதி: {options}?",
+    },
     "ask_slot": {
         "en": "Got it, {date}. Which time suits you: morning, afternoon or evening?",
         "hinglish": "Theek hai, {date}. Kaunsa time: subah, dopahar ya shaam?",

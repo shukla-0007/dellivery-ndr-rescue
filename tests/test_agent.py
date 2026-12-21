@@ -179,3 +179,94 @@ def test_promise_guard():
     assert makes_false_promise("We will give you a 10% discount")
     assert makes_false_promise("Your refund will be processed today")
     assert not makes_false_promise("I'm sorry, I'm not able to offer discounts, refunds or free delivery.")
+
+
+# --- negation, loops and the LLM layer -------------------------------------------
+import pytest  # noqa: E402
+
+from app.agent.nlu import Understanding, DayRef  # noqa: E402
+from app.llm import parse_llm_output  # noqa: E402
+
+
+@pytest.mark.parametrize("lang,turns,expected", [
+    ("en", ["tomorrow maybe", "not tomorrow", "day after tomorrow evening", "yes"], {"date": "2026-12-23", "slot": "evening"}),
+    ("hinglish", ["kal nahi, parso shaam", "haan"], {"date": "2026-12-23", "slot": "evening"}),
+    ("hi", ["कल नहीं, परसों सुबह", "हाँ"], {"date": "2026-12-23", "slot": "morning"}),
+    ("ta", ["நாளை வேண்டாம், நாளை மறுநாள் மாலை", "ஆம்"], {"date": "2026-12-23", "slot": "evening"}),
+    ("en", ["tomorrow morning", "not morning", "evening", "yes"], {"date": "2026-12-22", "slot": "evening"}),
+])
+def test_rejected_day_or_slot_is_never_booked(lang, turns, expected):
+    c = Convo(lang=lang)
+    for t in turns:
+        c.say(t)
+    assert c.fake.ships["AWB1"]["next_attempt"] == expected
+    assert c.writes == ["reattempt"]
+
+
+def test_not_tomorrow_alone_asks_for_another_day_without_tomorrow():
+    c = Convo()
+    c.say("tomorrow maybe")
+    r = c.say("not tomorrow")
+    assert "Tue, 22 Dec" not in r[0] and not c.writes
+
+
+def test_loop_is_handed_to_ops():
+    c = Convo()
+    for _ in range(3):
+        r = c.say("tomorrow maybe")
+    assert c.state["stage"] == "handoff" and "support team" in r[0]
+
+
+class FakeLLM:
+    def __init__(self, data):
+        self.data = data
+        self.calls = 0
+
+    def classify(self, text, state, ndr):
+        self.calls += 1
+        return parse_llm_output(self.data, state.get("lang", "en"))
+
+
+def test_llm_is_used_only_when_rules_are_unsure_and_is_validated():
+    c = Convo()
+    llm = FakeLLM({"intent": "reschedule", "day_offset": 2, "slot": "evening"})
+    c.ctx.llm = llm
+    c.say("tomorrow evening")                     # rules are sure: no LLM call
+    assert llm.calls == 0
+    c.say("hmm the one after that would suit me better")   # rules unsure: LLM reads it
+    assert llm.calls == 1
+    c.say("yes")
+    assert c.fake.ships["AWB1"]["next_attempt"] == {"date": "2026-12-23", "slot": "evening"}
+
+
+def test_llm_cannot_override_stop_or_discount_guardrails():
+    c = Convo(reason="COD_NOT_READY")
+    c.ctx.llm = FakeLLM({"intent": "pay_online"})
+    r = c.say("give me a discount first, otherwise I won't take this delivery at all, understood my friend?")
+    assert not c.writes and not makes_false_promise(r[0]) and c.ctx.llm.calls == 0
+
+
+def test_llm_output_is_schema_validated():
+    u = parse_llm_output({"intent": "reschedule", "day_offset": 9, "slot": "midnight"}, "en")
+    assert u.day is None and u.slot is None and u.intents == ["want_it"]
+    u = parse_llm_output({"intent": "address_change"}, "en")
+    assert u.intents == ["unknown"]          # addresses only come from the rules
+    u = parse_llm_output({"intent": "reject_time", "rejected_day_offset": 1}, "en")
+    assert u.not_day.offset == 1 and u.has("reject_time")
+    assert parse_llm_output("garbage", "en").intents == ["unknown"]
+
+
+def test_gemini_client_masks_pii_and_parses(monkeypatch):
+    import httpx
+    from app.llm import LLMClassifier
+    seen = {}
+
+    def handler(req):
+        seen["body"] = req.content.decode()
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"intent":"reschedule","day_offset":1,"slot":"morning"}'}]}}],
+                                         "usageMetadata": {"promptTokenCount": 300, "candidatesTokenCount": 20}})
+    llm = LLMClassifier("gemini", "k", http=httpx.Client(transport=httpx.MockTransport(handler)))
+    u = llm.classify("I am Asha, 9876543210, come tomorrow morning", {"lang": "en", "focus": "reattempt"},
+                     {"customer": {"name": "Asha Rao"}, "address": {"line1": "1, X Road"}, "reason_code": "X"})
+    assert u.day.offset == 1 and u.slot == "morning"
+    assert "9876543210" not in seen["body"] and "Asha" not in seen["body"]

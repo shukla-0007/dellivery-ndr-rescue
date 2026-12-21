@@ -19,7 +19,7 @@ from typing import Any, Callable, Protocol
 from ..safety import makes_false_promise
 from ..tms.client import TMSUnavailable, TMSValidationError
 from . import dates as D
-from .nlu import AddressParse, Understanding, detect_language, understand
+from .nlu import NEGATION_RE, AddressParse, Understanding, detect_language, understand
 from .templates import human_date, human_slot, t
 
 log = logging.getLogger("agent")
@@ -113,8 +113,9 @@ def _fmt_vars(ndr: dict, brand: BrandConfig, lang: str) -> dict:
     }
 
 
-def _date_options(now: datetime, lang: str) -> str:
-    return ", ".join(human_date(d, lang) for d in D.allowed_dates(now))
+def _date_options(now: datetime, lang: str, exclude: list[str] | None = None) -> str:
+    days = [d for d in D.allowed_dates(now) if d.isoformat() not in (exclude or [])] or D.allowed_dates(now)
+    return ", ".join(human_date(d, lang) for d in days)
 
 
 def opening_messages(ndr: dict, state: dict, brand: BrandConfig, now: datetime) -> list[str]:
@@ -194,6 +195,60 @@ class Engine:
         self._update_language(text)
         u = understand(text, self.lang)
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
+        u = self._maybe_llm(u, text)
+        self._route(u, text)
+        self._loop_guard()
+        return self.r
+
+    # -- LLM assist with rule guardrails ------------------------------------------
+    def _uncertain(self, u: Understanding, text: str) -> bool:
+        if u.has("unknown"):
+            return True
+        wants = u.has("schedule") or u.has("want_it") or u.has("prepaid")
+        if wants and (u.has("dont_want") or u.has("not_ordered")):
+            return True
+        if self.s["stage"] == "confirm" and not any(u.has(i) for i in (
+                "yes", "no", "schedule", "reject_time", "address", "pincode_only", "discount", "stop", "abuse",
+                "prepaid", "dont_want", "not_ordered", "human")):
+            return True
+        if u.has("schedule") and not u.has("reject_time") and NEGATION_RE.search(text):
+            return True
+        if len(text.split()) > 18 and not u.has("address"):
+            return True
+        return False
+
+    def _maybe_llm(self, u: Understanding, text: str) -> Understanding:
+        if self.s["stage"] in ("opted_out", "handoff") or not self._uncertain(u, text):
+            return u
+        # Hard guardrails: these rule decisions are never overridden by the LLM.
+        if any(u.has(i) for i in ("stop", "abuse", "discount", "address", "pincode_only")):
+            return u
+        llm_u = self.ctx.llm_classify(text, self.s, self.ndr)
+        if not llm_u or llm_u.has("unknown"):
+            return u
+        llm_u.language = u.language
+        self.r.events.append(("LLM_ASSIST", {"rules": u.intents, "llm": llm_u.intents}))
+        return llm_u
+
+    def _loop_guard(self) -> None:
+        """If we are about to send the same reply for the third time in a row, hand to a human."""
+        if not self.r.replies:
+            return
+        last = self.r.replies[-1]
+        if last == self.s.get("last_reply"):
+            self.s["repeat_count"] = self.s.get("repeat_count", 0) + 1
+        else:
+            self.s["repeat_count"] = 0
+        if self.s["repeat_count"] >= 2 and self.s["stage"] not in ("done", "opted_out", "closed"):
+            self.r.replies = []
+            self.say("handoff_stuck")
+            self.set_stage("handoff", "needs_ops")
+            self.r.events.append(("HANDOFF", {"reason": "conversation loop"}))
+            last = self.r.replies[-1] if self.r.replies else last
+        self.s["last_reply"] = last
+
+    def _route(self, u: Understanding, text: str) -> TurnResult:
+        s = self.s
 
         if u.has("stop"):
             return self._opt_out()
@@ -292,6 +347,8 @@ class Engine:
         return self.r
 
     def _has_new_details(self, u: Understanding, pending: dict) -> bool:
+        if u.has("reject_time"):
+            return True
         if pending.get("action") == "reattempt":
             if u.slot and u.slot != pending.get("slot"):
                 return True
@@ -326,7 +383,7 @@ class Engine:
         if u.has("address") or u.has("pincode_only") or (s["focus"] == "address" and self._address_in_progress()):
             if u.has("address") or u.has("pincode_only"):
                 return self._address_flow(u.address or AddressParse(), text)
-        if u.has("schedule") or (u.has("want_it") and s["focus"] in ("reattempt", "refused", "cod")):
+        if u.has("schedule") or u.has("reject_time") or (u.has("want_it") and s["focus"] in ("reattempt", "refused", "cod")):
             return self._reattempt_flow(u)
         if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic"):
             # e.g. answer to "any landmark?" without address keywords
@@ -348,11 +405,7 @@ class Engine:
         if u.has("greeting"):
             self.say("greeting_reply", question=self.question())
             return self.r
-        # Nothing matched: ask the optional LLM, then clarify, then hand off.
-        llm_u = self.ctx.llm_classify(text, s, self.ndr) if u.has("unknown") or u.has("no") else None
-        if llm_u and not llm_u.has("unknown"):
-            self.r.events.append(("LLM_ASSIST", {"intents": llm_u.intents}))
-            return self._collect(llm_u, text)
+        # Nothing matched (rules and LLM): clarify, then hand off.
         s["unknown_count"] = s.get("unknown_count", 0) + 1
         if s["unknown_count"] >= 3:
             self.say("handoff_stuck")
@@ -370,7 +423,7 @@ class Engine:
             self.say("no_cash_offer")
         else:
             self.s["focus"] = "reattempt"
-            self.say("ask_day", options=_date_options(self.ctx.now(), self.lang))
+            return self._reattempt_flow(Understanding(intents=["want_it"]))
         return self.r
 
     def _no_promise(self) -> TurnResult:
@@ -407,6 +460,23 @@ class Engine:
         s["focus"] = "reattempt"
         draft = s["draft"]
         now = self.ctx.now()
+        rejected_day = rejected_slot = False
+        if u.not_day:
+            nd = D.resolve_day(u.not_day, now)
+            if nd:
+                s.setdefault("excluded_dates", [])
+                if nd.isoformat() not in s["excluded_dates"]:
+                    s["excluded_dates"].append(nd.isoformat())
+                if draft.get("date") == nd.isoformat():
+                    draft.pop("date", None)
+                rejected_day = True
+        if u.not_slot:
+            s.setdefault("excluded_slots", [])
+            if u.not_slot not in s["excluded_slots"]:
+                s["excluded_slots"].append(u.not_slot)
+            if draft.get("slot") == u.not_slot:
+                draft.pop("slot", None)
+            rejected_slot = True
         if u.day:
             d = D.resolve_day(u.day, now)
             if d:
@@ -432,11 +502,20 @@ class Engine:
                 last = D.allowed_dates(now)[-1]
                 self.say(key, date=human_date(last, self.lang), options=_date_options(now, self.lang))
                 return self.r
+        if draft.get("date") and draft["date"] in s.get("excluded_dates", []) and not u.day:
+            draft.pop("date", None)
         if not draft.get("date"):
-            self.say("ask_day", options=_date_options(now, self.lang))
+            key = "ask_day_other" if rejected_day or s.get("excluded_dates") else "ask_day"
+            self.say(key, options=_date_options(now, self.lang, s.get("excluded_dates")))
             return self.r
         if not draft.get("slot"):
-            self.say("ask_slot", date=human_date(date.fromisoformat(draft["date"]), self.lang))
+            d_h = human_date(date.fromisoformat(draft["date"]), self.lang)
+            if rejected_slot or s.get("excluded_slots"):
+                opts = [human_slot(x, self.lang) for x in D.SLOTS if x not in s.get("excluded_slots", [])] or \
+                    [human_slot(x, self.lang) for x in D.SLOTS]
+                self.say("ask_slot_other", date=d_h, options=", ".join(opts))
+            else:
+                self.say("ask_slot", date=d_h)
             return self.r
         s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
         self.set_stage("confirm")

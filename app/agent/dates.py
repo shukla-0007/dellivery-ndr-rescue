@@ -14,9 +14,15 @@ def today_ist(now: datetime | None = None) -> date:
     return (now or datetime.now(timezone.utc)).astimezone(IST).date()
 
 
+LAST_SAME_DAY_HOUR = 17  # after 5pm IST we stop offering "today" (the TMS still accepts it if asked)
+
+
 def allowed_dates(now: datetime | None = None) -> list[date]:
     t = today_ist(now)
-    return [t + timedelta(days=i) for i in range(MAX_DAYS_AHEAD + 1) if (t + timedelta(days=i)).weekday() != 6]
+    hour = (now or datetime.now(timezone.utc)).astimezone(IST).hour
+    start = 1 if hour >= LAST_SAME_DAY_HOUR else 0
+    days = [t + timedelta(days=i) for i in range(start, MAX_DAYS_AHEAD + 1) if (t + timedelta(days=i)).weekday() != 6]
+    return days or [t + timedelta(days=MAX_DAYS_AHEAD)]
 
 
 def resolve_day(ref: DayRef, now: datetime | None = None) -> date | None:

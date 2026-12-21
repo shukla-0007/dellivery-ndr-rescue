@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt
+      - name: Unit and API tests
+        run: pytest -q
+      - name: Eval - 300 sample conversations
+        run: python -m eval.run_eval --min-accuracy 0.98 2>/dev/null
+      - name: Eval - sample conversations under TMS faults (500s, 429s, lost responses)
+        run: python -m eval.run_eval --chaos --min-accuracy 0.98 2>/dev/null
+      - name: Eval - adversarial set (negations, corrections, typos, mixed script, STOP/abuse variants)
+        run: python -m eval.run_eval --data eval/adversarial.jsonl --min-accuracy 0.95 2>/dev/null
+      - name: Eval - held-out set (never used for tuning)
+        run: python -m eval.run_eval --data eval/holdout.jsonl --min-accuracy 0.85 2>/dev/null
