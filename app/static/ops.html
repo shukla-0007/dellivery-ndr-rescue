@@ -86,7 +86,7 @@
 
   body.boot > :is(section, main, .funnel), body.boot header > :not(h1) { visibility:hidden; }
   body.gated { background:#dfeae5; }
-  #gate { margin:auto; width:min(430px, 92vw); background:#fff; border:1px solid var(--line); border-radius:14px; padding:30px; display:grid; gap:14px; font-size:15px; box-shadow:0 16px 44px rgba(20,50,38,.14); }
+  #gate { margin:auto; width:min(430px, 92vw); background:#fff; border:1px solid var(--line); border-radius:14px; padding:clamp(20px, 6vw, 30px); display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; font-size:15px; box-shadow:0 16px 44px rgba(20,50,38,.14); }
   #gate h2 { font-size:22px; line-height:1.25; } #gate label { font-weight:600; margin-bottom:-8px; }
   #gate .pw { display:flex; gap:8px; } #gate .pw input { flex:1; min-width:0; } #gate input, #gate button { font-size:16px; min-height:46px; } #gate .hint { font-size:13.5px; } #gate .err { font-size:14px; }
   dialog { border:0; border-radius:12px; padding:22px; width:min(430px, 92vw); box-shadow:0 20px 60px rgba(0,0,0,.25); } dialog::backdrop { background:rgba(15,30,25,.45); }
