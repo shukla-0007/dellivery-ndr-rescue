@@ -164,7 +164,7 @@ class TMSClient:
         return h
 
     def _backoff(self, attempt: int) -> float:
-        return min(8.0, 0.5 * (2 ** attempt)) * (0.5 + random.random() / 2)
+        return min(4.0, 0.4 * (2 ** attempt)) * (0.5 + random.random() / 2)
 
     def _send(self, method: str, path: str, body: dict | None, idem_key: str | None) -> httpx.Response:
         self.limiter.acquire()
