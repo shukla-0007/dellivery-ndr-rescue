@@ -507,9 +507,12 @@ def looks_like_address(text: str) -> bool:
 NEGATION_RE = re.compile(
     r"\b(?:not|no|never|can'?t|cannot|won'?t|isn'?t|doesn'?t|don'?t|busy|unavailable|nahi|nahin|nhi|na|mat|"
     r"mushkil|nai)\b|not possible|won't be|\bis bad\b|\bbad day\b|\bnot good\b|\bno good\b|\bdoesn'?t (?:work|suit)|\bwon'?t (?:work|suit)|"
-    r"\bnot (?:free|around|home|available)\b|\bnahi chalega\b|\bnahi chal(?:ega|egi)\b|ठीक नहीं|नहीं|नही|मत|मुश्किल|இல்லை|வேண்டாம்|முடியாது|இயலாது|வர வேண்டாம்",
+    r"\bnot (?:free|around|home|available)\b|\b(?:i'?m|i am|i'?ll be|i will be|we'?re|we will be)\s+(?:out|away|travell?ing|at work|in office|in college)\b|\bnahi chalega\b|\bnahi chal(?:ega|egi)\b|ठीक नहीं|नहीं|नही|मत|मुश्किल|இல்லை|வேண்டாம்|முடியாது|இயலாது|வர வேண்டாம்",
     re.I)
 CLAUSE_SPLIT_RE = re.compile(r"[,.;!?।\n]+|\s(?:but|lekin|par|magar|instead|rather|ஆனால்|लेकिन|पर|बल्कि)\s", re.I)
+
+
+CORRECTION_RE = re.compile(r"\b(?:no wait|wait|actually|sorry|instead|rather|make it|change (?:it )?to|nahi nahi|matlab)\b", re.I)
 
 
 def split_clauses(text: str) -> list[str]:
@@ -571,14 +574,18 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("prepaid")
     elif _has(t, NO_CASH_PATTERNS):
         u.intents.append("no_cash")
-    neg_pairs = []
+    neg_pairs, pos_days = [], []
     for clause in split_clauses(t):
         d, sl = extract_day(clause), extract_slot(clause)
         if NEGATION_RE.search(clause) and not _has(clause, DISPUTE_PATTERNS):
             neg_pairs.append((d, sl))
         else:
-            u.day = u.day or d
+            if d:
+                pos_days.append(d)
             u.slot = u.slot or sl
+    if pos_days:
+        # "friday? no wait, wednesday works": after a correction the later day is the one they mean
+        u.day = pos_days[-1] if CORRECTION_RE.search(t) else pos_days[0]
     for d, sl in neg_pairs:
         # "kal subah nahi, shaam ko": the negation is about the time; tomorrow still stands.
         if d and sl and u.slot and not u.day:

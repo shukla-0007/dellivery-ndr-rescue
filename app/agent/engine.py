@@ -158,6 +158,11 @@ def reminder_message(ndr: dict, state: dict, brand: BrandConfig) -> str:
     return t("reminder", lang, question=focus_question(state, ndr, brand), stop=t("stop_hint", lang), **v)
 
 
+RELATIVE_TIME_RE = re.compile(
+    r"\b(?:after that|before that|once i'?m|once i am|back (?:from|by|home)|until|till|so after|then after|"
+    r"after (?:i|my)\b|ke baad|uske baad|wapas aa ?kar|aane ke baad|के बाद|உடன்|பிறகு)", re.I)
+
+
 # ---------------------------------------------------------------------------
 class Engine:
     def __init__(self, ndr: dict, state: dict, brand: BrandConfig, ctx: Ctx):
@@ -222,6 +227,9 @@ class Engine:
         if u.has("schedule") and not u.has("reject_time") and NEGATION_RE.search(text):
             return True
         if len(text.split()) > 18 and not u.has("address"):
+            return True
+        # "back from the clinic Wednesday morning, so after that": the time word is not the time they want
+        if u.has("schedule") and RELATIVE_TIME_RE.search(text):
             return True
         return False
 

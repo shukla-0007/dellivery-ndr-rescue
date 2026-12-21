@@ -55,7 +55,9 @@ Answer with ONLY this JSON object, no prose:
   "rejected_slot": "morning"|"afternoon"|"evening"|null}}
 Rules: "reschedule" = wants delivery at some time. "reject_time" = only says a day/time does not work.
 "yes"/"no" = answer to the agent's yes/no question. "dont_want" = does not want the parcel at all.
-"want_it" = still wants it but gave no time. Use "unknown" if unsure. Never guess a day or slot that was not said."""
+"want_it" = still wants it but gave no time. Use "unknown" if unsure. Never guess a day or slot that was not said.
+Busy times are NOT wanted times: "back from the clinic Wednesday morning, so after that" wants Wednesday afternoon and
+rejects Wednesday morning; "office till 5" wants evening. Slots: morning 9-12, afternoon 12-4, evening 4-8."""
 
 
 class Usage:

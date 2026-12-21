@@ -69,6 +69,7 @@ CASES = [
     ("regression", NR, "en", ["today is not good for me, tomorrow evening", "yes"], R(1, "evening")),
     ("regression", NR, "en", ["come tomorrow around 3", "yes"], R(1, "afternoon")),
     ("regression", NR, "en", ["how much do I have to pay?"], {"action": "reply_no_write"}),
+    ("regression", NR, "en", ["friday? no wait, wednesday works, I'm away in the morning", "afternoon", "yes"], R(2, "afternoon")),
     ("regression", NR, "hinglish", ["manager se baat karwa do"], {"action": "handoff"}),
     # --- negations ------------------------------------------------------------
     ("negation", NR, "en", ["I can't do tomorrow, day after tomorrow afternoon is fine", "yes"], R(2, "afternoon")),
