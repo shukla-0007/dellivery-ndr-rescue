@@ -281,6 +281,18 @@ SLOT_PATTERNS: dict[str, list[str]] = {
     "evening": [r"\bevenings?\b", r"\blate evening\b", r"\bmaalai\b", r"\bmalai\b", r"\bafter (?:6|7|8)\b", r"\beve\b", r"\bevng\b", r"\beveng\b", r"\bevnin?g?\b", r"\beveninng\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
                 r"शाम", r"रात", r"மாலை", r"இரவு", r"\b(?:5|6|7|8)\s*(?:pm|p\.m\.)", r"\bafter (?:office|work)\b"],
 }
+# "available in a month", "next week", "after 10 days": later than the 3-day re-attempt window
+FAR_FUTURE_PATTERNS = [
+    r"\b(?:next|nxt|coming) (?:month|week)\b", r"\bin (?:a|one|1|two|2|few|a few|couple of) (?:months?|weeks?)\b",
+    r"\bafter (?:a|one|1|two|2|few|a few|couple of) (?:months?|weeks?)\b", r"\b(?:a|one|1|two|2) (?:months?|weeks?) later\b",
+    r"\bfor (?:a|one|1|two|2|few|a few|couple of) (?:months?|weeks?)\b", r"\bend of (?:the )?month\b",
+    r"\b(?:in|after) (?:[4-9]|[1-9]\d|four|five|six|seven|ten|fifteen) days\b",
+    r"\b(?:[4-9]|[1-9]\d|chaar|char|paanch|panch|das|pandrah) din (?:baad|bad|ke baad|tak|ke liye)\b",
+    r"\b(?:ek|1|do|2|kuch|agle|agale) (?:mahin[ea]|mahine|month|hafte|hafta|week)\b",
+    r"\bmahin[ea] (?:baad|bad|ke baad|ke end|ke aakhir)\b", r"\bmonth end\b", r"\bhafte (?:baad|bad|ke baad)\b", r"\bnext year\b", r"\bnew year\b",
+    r"महीने", r"महीना", r"हफ्ते", r"हफ़्ते", r"सप्ताह", r"अगले महीने", r"அடுத்த மாதம்", r"ஒரு மாதம்", r"மாதம் கழித்து",
+    r"அடுத்த வாரம்", r"\badutha (?:maasam|masam|vaaram|varam)\b", r"\boru (?:maasam|masam|vaaram|varam)\b",
+]
 MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
           "nov": 11, "dec": 12}
 
@@ -595,6 +607,8 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
             sl = None
         u.not_day = u.not_day or d
         u.not_slot = u.not_slot or sl
+    if _has(t_wo_time_neg, FAR_FUTURE_PATTERNS):
+        u.intents.append("far_date")
     if u.day or u.slot:
         u.intents.append("schedule")
     if u.not_day or u.not_slot:

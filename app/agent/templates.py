@@ -132,6 +132,36 @@ T: dict[str, dict[str, str]] = {
         "hi": "माफ़ कीजिए, हम केवल {date} तक (3 दिन आगे तक) दोबारा आ सकते हैं। इनमें से चुनिए: {options}।",
         "ta": "மன்னிக்கவும், {date} வரை (3 நாட்கள் வரை) மட்டுமே மீண்டும் வர முடியும். இவற்றில் ஒன்றைத் தேர்வு செய்யுங்கள்: {options}.",
     },
+    "date_far": {
+        "en": "I understand you're not available until later. We can only re-attempt up to {date} (3 days ahead), so we can't hold it that long. Here's what we can do:\n{choices}\nWhich works for you?",
+        "hinglish": "Samajh gaya, aap abhi uplabdh nahi hain. Hum sirf {date} tak (3 din aage tak) dobara aa sakte hain, isse zyada parcel rok nahi sakte. Yeh ho sakta hai:\n{choices}\nAapke liye kya theek rahega?",
+        "hi": "समझ गया, आप अभी उपलब्ध नहीं हैं। हम केवल {date} तक (3 दिन आगे तक) दोबारा आ सकते हैं, इससे ज़्यादा पार्सल रोक नहीं सकते। यह हो सकता है:\n{choices}\nआपके लिए क्या ठीक रहेगा?",
+        "ta": "புரிகிறது, நீங்கள் இப்போது இல்லை. {date} வரை (3 நாட்கள் வரை) மட்டுமே மீண்டும் வர முடியும், அதற்கு மேல் பார்சலை வைத்திருக்க முடியாது. நாங்கள் செய்யக்கூடியவை:\n{choices}\nஉங்களுக்கு எது சரி?",
+    },
+    "far_opt_someone": {
+        "en": "Someone at home (family or a neighbour) receives it on {options}",
+        "hinglish": "Ghar par koi aur (family ya padosi) le le: {options}",
+        "hi": "घर पर कोई और (परिवार या पड़ोसी) ले ले: {options}",
+        "ta": "வீட்டில் வேறு யாராவது (குடும்பம் அல்லது அண்டை வீட்டார்) பெற்றுக்கொள்ளலாம்: {options}",
+    },
+    "far_opt_address": {
+        "en": "We deliver to another address where you'll be (send it with the pincode)",
+        "hinglish": "Kisi aur address par delivery, jahan aap honge (pincode ke saath bhejein)",
+        "hi": "किसी और पते पर डिलीवरी, जहाँ आप होंगे (पिनकोड के साथ भेजें)",
+        "ta": "நீங்கள் இருக்கும் வேறு முகவரிக்கு டெலிவரி (பின்கோடுடன் அனுப்புங்கள்)",
+    },
+    "far_opt_return": {
+        "en": "If you don't need it any more, we return it to the seller",
+        "hinglish": "Agar ab zaroorat nahi hai, to hum ise seller ko wapas bhej dein",
+        "hi": "अगर अब ज़रूरत नहीं है, तो हम इसे विक्रेता को वापस भेज दें",
+        "ta": "இனி தேவையில்லை என்றால், விற்பனையாளருக்குத் திருப்பி அனுப்புவோம்",
+    },
+    "far_opt_team": {
+        "en": "Talk to our team about other options",
+        "hinglish": "Doosre options ke liye hamari team se baat karein",
+        "hi": "दूसरे विकल्पों के लिए हमारी टीम से बात करें",
+        "ta": "வேறு வழிகளுக்கு எங்கள் குழுவிடம் பேசுங்கள்",
+    },
     "date_past": {
         "en": "That date has passed. Please choose one of: {options}.",
         "hinglish": "Woh din nikal gaya. Inme se chuniye: {options}.",

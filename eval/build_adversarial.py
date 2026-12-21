@@ -148,6 +148,13 @@ CASES = [
     ("multi_intent", AD, "en", ["The address is Flat 9, Hill Road, near Post Office, pincode 400050. Come tomorrow evening.", "yes"],
      A("Flat 9, Hill Road", "Post Office", "400050")),
     ("multi_intent", COD, "en", ["no cash today, deliver tomorrow morning, I'll keep cash ready", "yes"], R(1, "morning")),
+    # Ayush's live bug (21 Dec): a date beyond the 3-day window must be named, with options, not ignored
+    ("regression", NR, "hinglish", ["Order kab aayega?", "Ek mahine baad mil sakta hai, main abhi ghar pe nahi hoon"],
+     {"action": "reply_no_write"}),
+    ("regression", NR, "en", ["I'm out of town for a couple of weeks", "fine, my mother will take it tomorrow evening", "yes"],
+     R(1, "evening")),
+    ("regression", NR, "hi", ["अगले महीने दे देना", "नहीं चाहिए अब, वापस कर दो", "हाँ"], RTO),
+    ("regression", FU, "en", ["can you come after 10 days?", "ok then return it", "yes"], RTO),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

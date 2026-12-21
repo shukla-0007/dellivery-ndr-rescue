@@ -215,6 +215,8 @@ class Engine:
 
     # -- LLM assist with rule guardrails ------------------------------------------
     def _uncertain(self, u: Understanding, text: str) -> bool:
+        if getattr(self, "prev_asked", None) == "far_choice" and text.strip(" .)") in ("1", "2", "3", "4"):
+            return False          # a numbered pick from the options we just listed
         if u.has("unknown"):
             return True
         wants = u.has("schedule") or u.has("want_it") or u.has("prepaid")
@@ -224,6 +226,8 @@ class Engine:
                 "yes", "no", "schedule", "reject_time", "address", "pincode_only", "discount", "stop", "abuse",
                 "prepaid", "dont_want", "not_ordered", "human")):
             return True
+        if u.has("far_date"):
+            return False          # rules already know the honest answer: outside the 3-day window
         if u.has("schedule") and not u.has("reject_time") and NEGATION_RE.search(text):
             return True
         if len(text.split()) > 18 and not u.has("address"):
@@ -389,7 +393,7 @@ class Engine:
         return self.r
 
     def _has_new_details(self, u: Understanding, pending: dict) -> bool:
-        if u.has("reject_time"):
+        if u.has("reject_time") or u.has("far_date"):
             return True
         if pending.get("action") == "reattempt":
             if u.slot and u.slot != pending.get("slot"):
@@ -417,6 +421,22 @@ class Engine:
                 self.say("dispute", question=t("q_schedule", self.lang))
                 return self.r
             return self._reattempt_flow(u)
+        pick = text.strip(" .)").lower()
+        if getattr(self, "prev_asked", None) == "far_choice" and pick in ("1", "2", "3", "4"):
+            choices = s.get("far_choices") or []
+            choice = choices[int(pick) - 1] if int(pick) <= len(choices) else None
+            if choice == "someone":
+                return self._reattempt_flow(Understanding(intents=["want_it"]))
+            if choice == "address":
+                s["focus"] = "address"
+                self.say("ask_address")
+                return self.r
+            if choice == "return":
+                return self._propose_rto(not_ordered=False)
+            if choice == "team":
+                return self._handoff_human()
+        if u.has("far_date") and not self._day_in_window(u) and not (u.has("dont_want") or u.has("not_ordered")):
+            return self._far_date()
         # Merge partial details first so a later "Sorry, 411021" completes the address.
         if u.has("not_ordered") and not u.has("want_it"):
             return self._propose_rto(not_ordered=True)
@@ -489,6 +509,31 @@ class Engine:
         else:
             self.s["focus"] = "reattempt"
             return self._reattempt_flow(Understanding(intents=["want_it"]))
+        return self.r
+
+    def _day_in_window(self, u: Understanding) -> bool:
+        if not u.day:
+            return False
+        d = D.resolve_day(u.day, self.ctx.now())
+        return bool(d and D.check_date(d, self.ctx.now())[0])
+
+    def _far_date(self) -> TurnResult:
+        """The customer can only take it later than we may re-attempt: say so and offer what we can do."""
+        now = self.ctx.now()
+        self.s["focus"] = "reattempt"
+        self.s["draft"].pop("date", None)
+        opts = [t("far_opt_someone", self.lang, options=_date_options(now, self.lang))]
+        if self.allowed("address_update"):
+            opts.append(t("far_opt_address", self.lang))
+        if self.allowed("rto"):
+            opts.append(t("far_opt_return", self.lang))
+        opts.append(t("far_opt_team", self.lang))
+        listed = "\n".join(f"{i}. {o}" for i, o in enumerate(opts, 1))
+        self.s["asked"] = "far_choice"
+        self.s["far_choices"] = ["someone"] + (["address"] if self.allowed("address_update") else []) + \
+            (["return"] if self.allowed("rto") else []) + ["team"]
+        self.say("date_far", date=human_date(D.allowed_dates(now)[-1], self.lang), choices=listed)
+        self.r.events.append(("DATE_OUTSIDE_WINDOW", {}))
         return self.r
 
     def _no_promise(self) -> TurnResult:
@@ -565,7 +610,9 @@ class Engine:
                         self.say("date_sunday_noslot", date=human_date(suggestion, self.lang))
                     return self.r
                 draft.pop("date", None)
-                key = "date_too_far" if problem == "too_far" else "date_past"
+                if problem == "too_far":
+                    return self._far_date()
+                key = "date_past"
                 last = D.allowed_dates(now)[-1]
                 self.say(key, date=human_date(last, self.lang), options=_date_options(now, self.lang))
                 return self.r

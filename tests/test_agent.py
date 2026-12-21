@@ -382,3 +382,38 @@ def test_coming_back_after_abuse_close_reopens_status():
     e = Engine(c.ndr, c.state, c.brand, c.ctx)
     r = e.handle("ok sorry, deliver tomorrow evening")
     assert e.r.status == "in_progress" and "evening" in r.replies[0]
+
+
+def test_available_in_a_month_gets_honest_window_and_options():
+    # Ayush's live bug: "ek mahine baad" was answered by re-offering the same three days
+    c = Convo(lang="hinglish")
+    c.say("Order kab aayega mera?")
+    r = " ".join(c.say("Ek ek mahine baad mil sakta hai. Main abhi ghar pe nahi hoon."))
+    assert "3 din" in r and "address" in r.lower() and "team" in r.lower() and "wapas" in r
+    assert c.writes == []
+    # the customer then picks an option: someone else takes it tomorrow evening
+    r = " ".join(c.say("theek hai, bhai le lega kal shaam"))
+    assert c.writes == [] and c.state["stage"] == "confirm"
+    c.say("haan")
+    assert c.writes == ["reattempt"]
+
+
+def test_far_date_in_english_then_return():
+    c = Convo()
+    r = " ".join(c.say("I'm travelling for 2 weeks, deliver after I'm back"))
+    assert "3 days" in r and "return" in r.lower()
+    c.say("ok just return it")
+    assert c.state["stage"] == "confirm" and c.writes == []
+
+
+def test_far_date_options_can_be_picked_by_number():
+    c = Convo()
+    c.say("next month please")
+    r = " ".join(c.say("4"))
+    assert c.state["stage"] == "handoff"
+    c2 = Convo()
+    c2.say("next month please")
+    c2.say("1")
+    c2.say("tomorrow morning")
+    c2.say("yes")
+    assert c2.writes == ["reattempt"]
