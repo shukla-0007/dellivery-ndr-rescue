@@ -235,6 +235,8 @@ def release(conv_id: str) -> None:
         prev = state.pop("status_before_takeover", "in_progress")
         if state.get("stage") == "handoff":
             state["stage"] = "collect"
+        for k in ("hold_count", "last_hold_at", "unknown_count", "repeat_count"):
+            state.pop(k, None)
             prev = "in_progress"
         conv.state = state
         conv.status = prev

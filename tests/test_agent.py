@@ -135,7 +135,8 @@ def test_human_request_hands_off():
     c = Convo()
     c.say("I want to talk to a person")
     assert c.state["stage"] == "handoff"
-    assert c.say("hello") == []
+    assert "support team" in c.say("hello")[0]   # holding reply, no bot flow
+    assert c.state["stage"] == "handoff" and not c.writes
 
 
 def test_gibberish_escalates_after_three_tries():
@@ -270,3 +271,17 @@ def test_gemini_client_masks_pii_and_parses(monkeypatch):
                      {"customer": {"name": "Asha Rao"}, "address": {"line1": "1, X Road"}, "reason_code": "X"})
     assert u.day.offset == 1 and u.slot == "morning"
     assert "9876543210" not in seen["body"] and "Asha" not in seen["body"]
+
+
+def test_handoff_acknowledges_but_never_spams():
+    c = Convo()
+    assert "support team" in c.say("get me a person")[0]
+    assert c.say("where is the human?")          # acknowledged, not silent
+    assert c.say("hello??") == []                # same minute: no second holding reply
+    assert not c.writes
+
+
+def test_second_clarify_offers_a_person():
+    c = Convo()
+    c.say("hmm")
+    assert "AGENT" in c.say("not sure")[0]

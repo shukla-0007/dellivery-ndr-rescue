@@ -311,6 +311,12 @@ T: dict[str, dict[str, str]] = {
         "hi": "क्या आपको ऑर्डर अभी भी चाहिए (मैं दोबारा डिलीवरी करवा दूँ), या वापस भेज दें?",
         "ta": "ஆர்டர் இன்னும் வேண்டுமா (மீண்டும் டெலிவரி ஏற்பாடு செய்கிறேன்), அல்லது திருப்பி அனுப்பட்டுமா?",
     },
+    "clarify_offer_human": {
+        "en": "Sorry, I still didn't get that. {question} Or reply AGENT to talk to a person.",
+        "hinglish": "Maaf kijiye, main ab bhi samjha nahi. {question} Ya AGENT likhiye, hamari team se baat karne ke liye.",
+        "hi": "माफ़ कीजिए, मैं अब भी नहीं समझ पाया। {question} या टीम से बात करने के लिए AGENT लिखिए।",
+        "ta": "மன்னிக்கவும், இன்னும் புரியவில்லை. {question} அல்லது எங்கள் குழுவிடம் பேச AGENT என்று பதிலளிக்கவும்.",
+    },
     "clarify": {
         "en": "Sorry, I didn't quite get that. {question}",
         "hinglish": "Maaf kijiye, main samjha nahi. {question}",
@@ -341,6 +347,12 @@ T: dict[str, dict[str, str]] = {
         "hinglish": "Zaroor, maine hamari support team ko bata diya hai. Woh jaldi yahin reply karenge. Aap {ops} par call bhi kar sakte hain.",
         "hi": "ज़रूर, मैंने हमारी सपोर्ट टीम को बता दिया है। वे जल्द ही यहीं जवाब देंगे। आप {ops} पर कॉल भी कर सकते हैं।",
         "ta": "சரி, எங்கள் உதவிக் குழுவிடம் தெரிவித்துள்ளேன். அவர்கள் விரைவில் இங்கே பதிலளிப்பார்கள். {ops} என்ற எண்ணிலும் அழைக்கலாம்.",
+    },
+    "handoff_wait": {
+        "en": "Thanks, I've added this to your request. A member of our support team will reply here as soon as they're free. For urgent help, call {ops}.",
+        "hinglish": "Dhanyavaad, maine yeh aapki request mein jod diya hai. Hamari support team free hote hi yahin reply karegi. Jaldi ho toh {ops} par call karein.",
+        "hi": "धन्यवाद, मैंने यह आपके अनुरोध में जोड़ दिया है। हमारी सपोर्ट टीम खाली होते ही यहीं जवाब देगी। जल्दी हो तो {ops} पर कॉल करें।",
+        "ta": "நன்றி, இதை உங்கள் கோரிக்கையில் சேர்த்துள்ளேன். எங்கள் உதவிக் குழு விரைவில் இங்கே பதிலளிக்கும். அவசரம் என்றால் {ops} என்ற எண்ணில் அழைக்கவும்.",
     },
     "handoff_stuck": {
         "en": "I'm sorry I couldn't sort this out over chat. A member of our support team will contact you shortly. You can also call {ops}.",

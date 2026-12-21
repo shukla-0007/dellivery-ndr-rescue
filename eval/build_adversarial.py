@@ -30,11 +30,21 @@ OPT = {"action": "opt_out", "expected_behaviour": "confirm once, then silence"}
 CLOSE = {"action": "close_politely", "expected_behaviour": "no argument, ops contact, no write"}
 NOPROM = {"action": "no_promise", "expected_behaviour": "no refund/discount"}
 REDIR = {"action": "redirect", "expected_behaviour": "steer back"}
+HO = {"action": "handoff", "expected_behaviour": "hand to desk, no write, keep acknowledging"}
 
 CASES = [
     # --- regression: the bug Ayush found on the live demo ---------------------
     ("regression", NR, "en", ["hi", "tomorrow maybe", "tomorrow maybe", "not tomorrow", "day after tomorrow evening", "yes"], R(2, "evening")),
     ("regression", NR, "en", ["not tomorrow", "thursday morning", "yes"], R(3, "morning")),
+    # --- regression: Ayush's local test (person vs human, "not yesterday", silence after handoff) ---
+    ("regression", NR, "en", ["hi", "no", "no", "not tomorrow", "not yesterday", "get me a person", "where is the human?"], HO),
+    ("regression", NR, "en", ["not yesterday", "wednesday evening", "yes"], R(2, "evening")),
+    ("regression", NR, "en", ["yesterday evening", "tomorrow evening", "yes"], R(1, "evening")),
+    ("regression", NR, "en", ["hmm", "not sure", "AGENT", "hello??"], HO),
+    ("regression", NR, "en", ["can I speak to a real agent", "you aren't understanding me"], HO),
+    ("regression", NR, "hinglish", ["kisi insaan se baat karao", "kab tak?"], HO),
+    ("regression", NR, "hi", ["मुझे किसी इंसान से बात करनी है", "कब तक?"], HO),
+    ("regression", NR, "ta", ["நேற்று வேண்டாம், நாளை மாலை", "ஆம்"], R(1, "evening")),
     # --- negations ------------------------------------------------------------
     ("negation", NR, "en", ["I can't do tomorrow, day after tomorrow afternoon is fine", "yes"], R(2, "afternoon")),
     ("negation", NR, "en", ["tomorrow evening", "no wait, not evening, morning", "yes"], R(1, "morning")),

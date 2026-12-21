@@ -142,6 +142,10 @@ NO_PATTERNS = [
 HUMAN_PATTERNS = [
     r"\b(?:talk|speak|connect)\s+(?:to|with)\s+(?:a |an )?(?:human|person|agent|executive|someone|manager|customer care)",
     r"\bcall me\b", r"\bcustomer care\b", r"\bhuman\b", r"\breal person\b",
+    r"\b(?:get|give|need|want|send|connect|transfer)\s+(?:me\s+)?(?:to\s+)?(?:a|an|some|any|your)?\s*(?:person|agent|executive|representative|rep|manager|someone|somebody|supervisor|support team)\b",
+    r"\b(?:live|real|actual|human)\s+(?:agent|person|support)\b", r"\b(?:agent|executive|representative|supervisor)\s*(?:please|pls|plz)?\s*$",
+    r"\bwhere is the (?:person|agent|human|executive)\b", r"\binsaan\b", r"\binsan\b", r"\bkisi se baat\b",
+    r"\bkoi (?:banda|aadmi|insaan)\b", r"इंसान", r"किसी से बात", r"एजेंट", r"மனிதர்", r"ஆளிடம்", r"ஏஜென்ட்",
     r"\bbaat karni\b", r"\bbaat karao\b", r"\bcall karo\b", r"\bphone karo\b",
     r"बात करा", r"कॉल करो", r"फोन करो", r"அழையுங்கள்", r"பேச வேண்டும்", r"கால் பண்ணு",
 ]
@@ -186,6 +190,8 @@ WEEKDAYS = {
     6: [r"\bsun(?:day)?\b", r"\bravivar\b", r"\bitwar\b", r"रविवार", r"इतवार", r"ஞாயிறு"],
 }
 DAY_OFFSET_PATTERNS: list[tuple[int, list[str]]] = [
+    (-2, [r"\bday before yesterday\b"]),
+    (-1, [r"\byesterday\b", r"\byday\b", r"\bysterday\b", r"\byesterdy\b", r"நேற்று", r"நேத்து"]),
     (2, [r"\bday after tomorrow\b", r"\bday after tmrw\b", r"\bovermorrow\b", r"\bparso\b", r"\bparson\b",
          r"\bparsoo\b", r"\bparsun\b", r"परसों", r"परसो", r"நாளை\s*மறுநாள்", r"நாளைமறுநாள்", r"மறுநாள்"]),
     (3, [r"\bin (?:3|three) days\b", r"\b(?:3|three) days? later\b", r"\bafter (?:3|three) days\b",

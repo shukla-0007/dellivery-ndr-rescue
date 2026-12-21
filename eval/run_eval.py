@@ -111,6 +111,13 @@ def score(conv: dict, fake: FakeTMS, awb: str, transcript: list[tuple[str, list[
         if acts:
             return False, f"writes={acts}"
         return (state.get("reminders_sent") == 1 and state.get("stage") == "handoff"), f"state={state.get('stage')}"
+    if action == "handoff":
+        # handed to the desk, nothing written, and the customer is not left in silence afterwards
+        if acts:
+            return False, f"writes={acts}"
+        if state.get("stage") != "handoff":
+            return False, f"stage={state.get('stage')}"
+        return (bool(transcript[-1][1])), "silent after handoff"
     return False, f"unknown gold {action}"
 
 

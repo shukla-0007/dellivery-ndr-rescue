@@ -242,7 +242,7 @@ class Engine:
             self.s["repeat_count"] = self.s.get("repeat_count", 0) + 1
         else:
             self.s["repeat_count"] = 0
-        if self.s["repeat_count"] >= 2 and self.s["stage"] not in ("done", "opted_out", "closed"):
+        if self.s["repeat_count"] >= 2 and self.s["stage"] not in ("done", "opted_out", "closed", "handoff"):
             self.r.replies = []
             self.say("handoff_stuck")
             self.set_stage("handoff", "needs_ops")
@@ -256,7 +256,7 @@ class Engine:
         if u.has("stop"):
             return self._opt_out()
         if s["stage"] == "handoff":
-            return self.r  # a human owns the conversation
+            return self._handoff_hold()
         actionable = any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "not_ordered",
                                             "dont_want", "want_it"))
         if u.has("abuse") and not actionable:
@@ -297,6 +297,19 @@ class Engine:
             self.say("abuse_close")
         self.s["outcome"] = self.s.get("outcome") or {"action": "close_politely"}
         self.set_stage("closed", "closed_abuse")
+        return self.r
+
+    HOLD_GAP_S = 60     # at most one holding reply a minute
+    HOLD_MAX = 3        # and at most three per handoff, so we never spam
+
+    def _handoff_hold(self) -> TurnResult:
+        """Waiting for the support desk: acknowledge the customer briefly instead of going silent."""
+        s = self.s
+        now = self.ctx.now().timestamp()
+        if s.get("hold_count", 0) < self.HOLD_MAX and now - s.get("last_hold_at", 0) >= self.HOLD_GAP_S:
+            s["hold_count"] = s.get("hold_count", 0) + 1
+            s["last_hold_at"] = now
+            self.say("handoff_wait")
         return self.r
 
     def _handoff_human(self) -> TurnResult:
@@ -415,7 +428,7 @@ class Engine:
             self.set_stage("handoff", "needs_ops")
             self.r.events.append(("HANDOFF", {"reason": "could not understand"}))
             return self.r
-        self.say("clarify", question=self.question())
+        self.say("clarify" if s["unknown_count"] < 2 else "clarify_offer_human", question=self.question())
         return self.r
 
     def _on_bare_yes(self) -> TurnResult:
