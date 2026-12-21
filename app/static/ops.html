@@ -5,246 +5,542 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NDR Rescue · Ops console</title>
 <style>
-  :root { --ink:#1b1f24; --muted:#5b6672; --line:#e3e7eb; --bg:#f6f7f9; --card:#fff; --accent:#0b6e4f; --warn:#b54708; --bad:#b42318; }
+  :root { color-scheme:light; --ink:#17211d; --muted:#5a6762; --line:#dfe5e2; --bg:#f3f5f4; --card:#fff; --accent:#0b6e4f; --accent-dark:#085740;
+          --accent-soft:#e6f2ed; --warn:#8a3b06; --warn-soft:#fdf0d9; --bad:#a3231a; --bad-soft:#fdeae8; --blue:#2f3a9e; --blue-soft:#e8ecfd; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", sans-serif; color:var(--ink); background:var(--bg); font-size:14px; }
-  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); }
-  h1 { font-size:17px; margin:0; } h1 span { color:var(--muted); font-weight:400; }
-  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px; padding:14px 20px 0; }
-  .tile { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
-  .tile .v { font-size:22px; font-weight:650; font-variant-numeric: tabular-nums; } .tile .l { color:var(--muted); font-size:12px; }
-  .bar { display:flex; flex-wrap:wrap; gap:8px; padding:12px 20px; align-items:center; }
-  select, input, button, textarea { font:inherit; }
-  select, input { padding:6px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
-  button { padding:6px 12px; border-radius:6px; border:1px solid var(--line); background:#fff; cursor:pointer; }
-  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
-  button.danger { color:var(--bad); }
-  main { display:grid; grid-template-columns: minmax(340px, 36%) 1fr; gap:14px; padding:0 20px 20px; height:calc(100vh - 230px); min-height:420px; }
-  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:auto; }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); white-space:nowrap; }
-  th { position:sticky; top:0; background:#fafbfc; font-weight:600; font-size:12px; color:var(--muted); }
-  tr.row { cursor:pointer; } tr.row:hover { background:#f3f7f5; } tr.sel { background:#e8f3ee; }
-  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; background:#eef1f4; }
-  .s-resolved { background:#dcfae6; color:#085d3a; } .s-needs_ops, .s-write_pending { background:#fef0c7; color:#93370d; }
-  .s-human { background:#e0eaff; color:#2d31a6; } .s-opted_out, .s-closed_abuse { background:#fee4e2; color:#912018; }
-  .detail { padding:14px 16px; }
-  .detail h2 { font-size:15px; margin:0 0 4px; } .meta { color:var(--muted); font-size:12.5px; margin-bottom:10px; }
-  .cols { display:flex; align-items:stretch; }
-  .cols > .chatcol { flex:0 0 var(--chat-w, 65%); min-width:260px; display:flex; flex-direction:column; }
-  .cols > .tlcol { flex:1 1 0; min-width:160px; overflow:hidden; }
-  .split { flex:0 0 10px; cursor:col-resize; position:relative; margin:0 4px; }
-  .split::after { content:""; position:absolute; left:4px; top:0; bottom:0; width:2px; background:var(--line); border-radius:2px; }
-  .split:hover::after, .split.drag::after { background:var(--accent); }
-  .chat { display:flex; flex-direction:column; gap:6px; background:#efeae2; padding:10px; border-radius:8px; height:max(240px, calc(100vh - 470px)); overflow:auto; }
-  .m { max-width:85%; padding:6px 9px; border-radius:8px; white-space:pre-wrap; font-size:13.5px; }
-  .m.agent { background:#fff; align-self:flex-start; } .m.customer { background:#d9fdd3; align-self:flex-end; } .m.ops { background:#fff7d6; align-self:flex-start; }
-  .m small { display:block; color:var(--muted); font-size:11px; }
-  .tl { font-size:12.5px; max-height:52vh; overflow:auto; } .tl div { padding:4px 0; border-bottom:1px dashed var(--line); }
-  .tl b { font-weight:600; } .tl code { color:var(--muted); font-size:11.5px; }
-  .actions { display:flex; gap:8px; margin:10px 0; flex-wrap:wrap; }
-  textarea { width:100%; min-height:56px; padding:8px; border:1px solid var(--line); border-radius:6px; }
-  .empty { color:var(--muted); padding:30px; text-align:center; }
-  details.outcome { margin-top:8px; border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:#fafbfc; }
-  details.outcome summary { cursor:pointer; font-size:13px; font-weight:600; }
-  details.outcome input, details.outcome select { padding:5px 6px; border:1px solid var(--line); border-radius:6px; }
-  .hint { color:var(--muted); font-size:11.5px; margin-left:8px; }
-  @media (max-width: 900px) { main { grid-template-columns:1fr; height:auto; } .cols { flex-direction:column; } .split { display:none; } .cols > .chatcol { flex-basis:auto; } }
+  [hidden] { display:none !important; }
+  body { margin:0; height:100dvh; display:flex; flex-direction:column; color:var(--ink); background:var(--bg); font-size:14px; line-height:1.4;
+         font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", sans-serif; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  input, select, textarea { padding:7px 9px; border:1px solid #c6cfcb; border-radius:7px; background:#fff; }
+  button { padding:7px 13px; border-radius:7px; border:1px solid #c6cfcb; background:#fff; cursor:pointer; white-space:nowrap; }
+  button:hover { background:#f3f6f5; } button:disabled { opacity:.55; cursor:default; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); font-weight:600; } button.primary:hover { background:var(--accent-dark); }
+  button.danger { background:var(--bad); color:#fff; border-color:var(--bad); font-weight:600; }
+  :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  h1, h2, h3, p { margin:0; }
+
+  header { display:flex; align-items:center; gap:10px; padding:10px 20px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { font-size:17px; } h1 span { color:var(--muted); font-weight:400; }
+  .live { font-size:12.5px; color:var(--muted); margin-right:auto; } .live.off { color:var(--bad); font-weight:600; }
+  .menu { position:relative; } .menu > summary { list-style:none; padding:7px 13px; border:1px solid #c6cfcb; border-radius:7px; cursor:pointer; white-space:nowrap; }
+  .menu > summary::-webkit-details-marker { display:none; } .menu > summary:hover { background:#f3f6f5; }
+  .menu > div { position:absolute; right:0; top:calc(100% + 6px); z-index:20; width:270px; padding:14px; display:grid; gap:10px; background:#fff;
+                border:1px solid var(--line); border-radius:10px; box-shadow:0 10px 30px rgba(20,40,30,.16); }
+  .menu label, .form label { display:grid; gap:3px; font-size:12.5px; color:var(--muted); } .menu label > *, .form label > * { color:var(--ink); font-size:14px; }
+  .menu p { font-size:12.5px; color:var(--muted); }
+
+  .goals { display:grid; grid-template-columns:repeat(5, 1fr); margin:14px 20px 0; background:var(--card); border:1px solid var(--line); border-radius:10px; }
+  .goal { padding:11px 16px; border-left:1px solid var(--line); } .goal:first-child { border-left:0; }
+  .goal .l { font-size:12.5px; color:var(--muted); } .goal .v { font-size:23px; line-height:1.25; font-weight:650; font-variant-numeric:tabular-nums; }
+  .goal .t { font-size:12.5px; color:var(--muted); } .goal .t.met { color:var(--accent); } .goal .t.miss { color:var(--bad); font-weight:600; }
+  .funnel { padding:7px 20px 0; font-size:12.5px; color:var(--muted); } .funnel b { color:var(--ink); font-variant-numeric:tabular-nums; }
+
+  main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(320px, 31%) minmax(0, 1fr); gap:14px; padding:10px 20px 18px; }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:10px; min-height:0; display:flex; flex-direction:column; overflow:hidden; }
+  .tabs { display:flex; border-bottom:1px solid var(--line); padding:0 6px; overflow-x:auto; flex:none; }
+  .tabs button { border:0; border-bottom:2px solid transparent; border-radius:0; background:none; padding:10px 8px 8px; color:var(--muted); }
+  .tabs button:focus-visible { outline-offset:-3px; }
+  .tabs button[aria-pressed=true] { color:var(--ink); font-weight:600; border-color:var(--accent); }
+  .tabs i { font-style:normal; font-variant-numeric:tabular-nums; margin-left:3px; } .tabs .hot i { background:var(--warn-soft); color:var(--warn); border-radius:9px; padding:1px 7px; font-weight:600; }
+  .filters { display:grid; grid-template-columns:1fr 1fr 1fr; gap:6px; padding:9px 10px; border-bottom:1px solid var(--line); flex:none; }
+  .filters > * { min-width:0; width:100%; padding:6px 7px; font-size:13px; } .filters #f-q { grid-column:1 / -1; }
+  #rows { overflow:auto; flex:1; }
+  .row { display:block; width:100%; text-align:left; white-space:normal; border:0; border-bottom:1px solid var(--line); border-radius:0; padding:10px 14px; background:#fff; }
+  .row:hover { background:#f6f9f7; } .row[aria-current=true] { background:var(--accent-soft); } .row:focus-visible { outline-offset:-3px; }
+  .row > span { display:flex; gap:8px; align-items:baseline; } .row .name { font-weight:600; } .row .when { margin-left:auto; color:var(--muted); font-size:12.5px; white-space:nowrap; }
+  .row .why { color:var(--muted); font-size:13px; } .row .last { font-size:13px; color:var(--muted); display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row .late { color:var(--bad); font-weight:600; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:9px; font-size:12px; background:#eaeeec; white-space:nowrap; }
+  .p-good { background:var(--accent-soft); color:var(--accent-dark); } .p-warn { background:var(--warn-soft); color:var(--warn); }
+  .p-blue { background:var(--blue-soft); color:var(--blue); } .p-bad { background:var(--bad-soft); color:var(--bad); }
+  .empty { color:var(--muted); padding:36px 24px; text-align:center; margin:auto; } #rows .empty { margin:0; }
+
+  .dhead { padding:12px 16px; display:flex; flex-wrap:wrap; gap:8px 10px; align-items:center; border-bottom:1px solid var(--line); flex:none; }
+  .dhead h2 { font-size:16px; } .dhead .who { margin-right:auto; min-width:200px; } .dhead .sub { color:var(--muted); font-size:13px; }
+  .dhead a { color:var(--accent); font-size:13px; }
+  #back { display:none; }
+  .state { padding:9px 16px; font-size:13.5px; background:#f1f4f3; border-bottom:1px solid var(--line); flex:none; display:flex; gap:12px; align-items:center; }
+  .state span { flex:1; } .state.p-good, .state.p-warn, .state.p-blue, .state.p-bad { border-radius:0; white-space:normal; } .state.p-good { background:var(--accent-soft); } .state.p-warn { background:var(--warn-soft); } .state.p-blue { background:var(--blue-soft); } .state.p-bad { background:var(--bad-soft); }
+  .cols { flex:1; min-height:0; display:flex; }
+  .chatcol { flex:0 0 var(--chat-w, 65%); min-width:260px; display:flex; flex-direction:column; min-height:0; }
+  .side { flex:1 1 0; min-width:180px; overflow:auto; padding:12px 16px 16px 12px; }
+  .split { flex:0 0 9px; cursor:col-resize; position:relative; touch-action:none; }
+  .split::after { content:""; position:absolute; left:4px; top:0; bottom:0; width:1px; background:var(--line); }
+  .split:hover::after, .split.drag::after, .split:focus-visible::after { left:3px; width:3px; background:var(--accent); }
+  .chat { flex:1; min-height:140px; overflow:auto; display:flex; flex-direction:column; gap:7px; background:#efeae2; padding:12px; }
+  .m { max-width:82%; padding:6px 10px; border-radius:8px; white-space:pre-wrap; overflow-wrap:anywhere; background:#fff; align-self:flex-start; }
+  .m.customer { background:#d9fdd3; align-self:flex-end; } .m.ops { background:#fff3c9; }
+  .m small { display:block; color:var(--muted); font-size:12px; }
+  .composer { padding:10px 12px; border-top:1px solid var(--line); flex:none; }
+  .composer textarea { display:block; width:100%; min-height:58px; resize:vertical; } .composer .r { display:flex; gap:10px; align-items:center; margin-top:7px; }
+  .hint { color:var(--muted); font-size:12.5px; } .err { color:var(--bad); font-size:13px; }
+  .outcome { border-top:1px solid var(--line); flex:none; max-height:55%; overflow:auto; } .outcome summary { cursor:pointer; padding:9px 12px; font-weight:600; }
+  .form { display:flex; flex-wrap:wrap; gap:10px; align-items:end; padding:2px 12px 12px; } .form .err, .form .hint { flex-basis:100%; }
+  .side h3 { font-size:13.5px; margin:0 0 6px; } .side dl { margin:0 0 18px; display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:13px; }
+  .side dt { color:var(--muted); } .side dd { margin:0; overflow-wrap:anywhere; }
+  .tl { list-style:none; margin:0; padding:0; font-size:13px; } .tl li { padding:6px 0; border-top:1px solid var(--line); }
+  .tl time { color:var(--muted); font-size:12px; display:block; } .tl .bad { color:var(--bad); }
+  .tl pre { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:11.5px; color:var(--muted); }
+  .side label { display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--muted); margin-bottom:6px; }
+
+  body.boot > :is(section, main, .funnel), body.boot header > :not(h1) { visibility:hidden; }
+  body.gated { background:#dfeae5; }
+  #gate { margin:auto; width:min(430px, 92vw); background:#fff; border:1px solid var(--line); border-radius:14px; padding:clamp(20px, 6vw, 30px); display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; font-size:15px; box-shadow:0 16px 44px rgba(20,50,38,.14); }
+  #gate h2 { font-size:22px; line-height:1.25; } #gate label { font-weight:600; margin-bottom:-8px; }
+  #gate .pw { display:flex; gap:8px; } #gate .pw input { flex:1; min-width:0; } #gate input, #gate button { font-size:16px; min-height:46px; } #gate .hint { font-size:13.5px; } #gate .err { font-size:14px; }
+  dialog { border:0; border-radius:12px; padding:22px; width:min(430px, 92vw); box-shadow:0 20px 60px rgba(0,0,0,.25); } dialog::backdrop { background:rgba(15,30,25,.45); }
+  dialog h2 { font-size:17px; margin-bottom:6px; } dialog .r { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
+  #toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:30; background:#17211d; color:#fff; padding:10px 16px; border-radius:8px; max-width:90vw; }
+  #toast.bad { background:var(--bad); } #toast a { color:#fff; margin-left:8px; }
+
+  @media (max-width:1150px) { .goal { padding:10px 11px; } }
+  @media (max-width:900px) {
+    body { height:auto; min-height:100dvh; } header { flex-wrap:wrap; padding:10px 12px; } .live { order:9; flex-basis:100%; }
+    .goals { grid-template-columns:1fr 1fr; margin:10px 12px 0; } .goal { border-left:0; border-top:1px solid var(--line); } .goal:first-child { grid-column:1 / -1; border-top:0; } .funnel { padding:7px 12px 0; }
+    main { display:block; padding:10px 12px; } #rows { overflow:visible; }
+    #detail { display:none; } #back { display:inline-block; }
+    body.open .goals, body.open .funnel, body.open #list { display:none; } body.open #detail { display:flex; }
+    .cols { flex-direction:column; } .chatcol { flex-basis:auto; } .chat { height:48dvh; flex:none; } .split { display:none; } .side { padding:14px 16px; border-top:1px solid var(--line); }
+    .outcome { max-height:none; }
+  }
 </style>
 </head>
-<body>
+<body class="boot">
 <header>
   <h1>NDR Rescue <span>· Ops console</span></h1>
-  <div style="display:flex;gap:8px;align-items:center">
-    <input id="agent" placeholder="Your name" size="10" aria-label="Agent name">
-    <input id="token" placeholder="Ops token" size="10" type="password" aria-label="Ops token">
-  </div>
+  <span class="live" id="live" role="status"></span>
+  <button id="poll" title="Reads the TMS feed now instead of waiting for the next automatic check">Check for new NDRs</button>
+  <details class="menu" id="demo-menu"><summary>New demo NDR</summary><div>
+    <p>Creates a failed delivery in the sandbox and opens the customer's side of the chat.</p>
+    <label>Why the delivery failed<select id="d-reason"></select></label>
+    <label>Customer's language<select id="d-lang"></select></label>
+    <button id="demo" class="primary">Create and open chat</button>
+  </div></details>
+  <details class="menu" id="me-menu"><summary id="me">You</summary><div>
+    <label>Your name, shown on what you do<input id="agent" autocomplete="off"></label>
+    <button id="signout" hidden>Sign out on this computer</button>
+  </div></details>
 </header>
-<section class="tiles" id="tiles"></section>
-<div class="bar">
-  <select id="f-status" aria-label="Status"><option value="">All statuses</option><option>in_progress</option><option>resolved</option><option>needs_ops</option><option>write_pending</option><option>human</option><option>opted_out</option><option>closed_abuse</option></select>
-  <select id="f-reason" aria-label="Reason"><option value="">All reasons</option><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
-  <select id="f-lang" aria-label="Language"><option value="">All languages</option><option>en</option><option>hinglish</option><option>hi</option><option>ta</option></select>
-  <input id="f-brand" placeholder="Brand" size="12" aria-label="Brand">
-  <input id="f-q" placeholder="Search AWB" size="14" aria-label="Search AWB">
-  <span style="flex:1"></span>
-  <select id="d-reason" aria-label="Demo reason"><option>CUSTOMER_NOT_REACHABLE</option><option>ADDRESS_ISSUE</option><option>FUTURE_DELIVERY_REQUESTED</option><option>CUSTOMER_REFUSED</option><option>COD_NOT_READY</option></select>
-  <select id="d-lang" aria-label="Demo language"><option>en</option><option>hinglish</option><option>hi</option><option>ta</option></select>
-  <button id="demo" class="primary">New demo NDR</button>
-  <button id="poll">Poll TMS feed</button>
-</div>
-<main>
-  <div class="panel"><table><thead><tr><th>AWB</th><th>Brand</th><th>Reason</th><th>Lang</th><th>Status</th><th>Outcome</th></tr></thead><tbody id="rows"></tbody></table></div>
-  <div class="panel" id="detail"><div class="empty">Select a conversation</div></div>
+
+<form id="gate" hidden>
+  <h2>Sign in to the ops console</h2>
+  <p>Here the Dellivery desk follows every failed delivery the AI agent is rescuing, and takes over any chat that needs a person.</p>
+  <label for="gate-token">Password</label>
+  <div class="pw"><input id="gate-token" type="password" autocomplete="current-password" aria-describedby="gate-err gate-help"><button type="button" id="gate-show" aria-pressed="false">Show</button></div>
+  <p class="err" id="gate-err" role="alert" hidden></p>
+  <button class="primary" id="gate-go">Sign in</button>
+  <p class="hint" id="gate-help">The password came with the link to this page. If you don't have it, ask the person who sent you the link.</p>
+</form>
+
+<section class="goals" id="goals" aria-label="Pilot goals"></section>
+<div class="funnel" id="funnel"></div>
+<main id="main">
+  <section class="panel" id="list" aria-label="Conversations">
+    <div class="tabs" id="tabs"></div>
+    <div class="filters">
+      <input id="f-q" type="search" placeholder="Search by AWB" aria-label="Search by AWB">
+      <select id="f-brand" aria-label="Brand"><option value="">All brands</option></select>
+      <select id="f-reason" aria-label="Reason"><option value="">All reasons</option></select>
+      <select id="f-lang" aria-label="Language"><option value="">All languages</option></select>
+    </div>
+    <div id="rows"></div>
+  </section>
+  <section class="panel" id="detail" aria-label="Conversation"><div class="empty">Choose a conversation to read it, take it over or book the outcome yourself.</div></section>
 </main>
+<dialog id="ask"><h2 id="ask-t"></h2><p id="ask-b"></p><div class="r"><button id="ask-no">Cancel</button><button id="ask-yes"></button></div></dialog>
+<div id="toast" role="status" hidden></div>
+
 <script>
 const $ = (id) => document.getElementById(id);
-let selected = null;
-$('token').value = localStorage.getItem('opsToken') || '';
-$('agent').value = localStorage.getItem('opsAgent') || 'ops';
-$('token').addEventListener('change', () => localStorage.setItem('opsToken', $('token').value));
-$('agent').addEventListener('change', () => localStorage.setItem('opsAgent', $('agent').value));
-function api(path, opts={}) {
-  opts.headers = Object.assign({'Content-Type':'application/json', 'X-Ops-Token': $('token').value}, opts.headers || {});
-  return fetch(path, opts).then(async r => { if (!r.ok) throw new Error((await r.text()) || r.status); return r.json(); });
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  Object.entries(attrs).forEach(([k, v]) => { if (v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v); });
+  kids.flat().forEach(k => { if (k !== null && k !== undefined) e.append(k); });
+  return e;
 }
-function el(tag, attrs={}, text) { const e = document.createElement(tag); Object.entries(attrs).forEach(([k,v]) => e.setAttribute(k, v)); if (text !== undefined) e.textContent = text; return e; }
-function pct(x) { return (x*100).toFixed(1) + '%'; }
-function dur(s) { if (s == null) return '–'; if (s < 60) return Math.round(s)+'s'; if (s < 3600) return Math.round(s/60)+'m'; return (s/3600).toFixed(1)+'h'; }
-async function loadMetrics() {
-  const m = await api('/api/ops/metrics');
-  const tiles = [['NDRs', m.ndrs], ['Contacted', m.contacted], ['Reached in 30 min', m.contacted_within_30m_pct == null ? '–' : pct(m.contacted_within_30m_pct)],
-    ['First contact (median)', dur(m.median_time_to_first_contact_s)], ['Replied', m.replied], ['Rescued', m.rescued],
-    ['Rescued %', pct(m.rescued_pct)], ['Re-attempts booked', m.reattempts_booked], ['RTO rate', pct(m.rto_rate)],
-    ['Time to resolve (median)', dur(m.median_time_to_resolve_s)], ['Needs ops', m.needs_ops], ['Opted out', m.opted_out],
-    ['Cost / rescue', m.cost_per_rescued_inr == null ? '–' : '₹' + m.cost_per_rescued_inr]];
-  const box = $('tiles'); box.replaceChildren();
-  tiles.forEach(([l, v]) => { const t = el('div', {class:'tile'}); t.appendChild(el('div', {class:'v'}, String(v))); t.appendChild(el('div', {class:'l'}, l)); box.appendChild(t); });
+const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+
+// ---- Words the desk reads, instead of system codes ----
+const REASON = { CUSTOMER_NOT_REACHABLE:'Customer not reachable', ADDRESS_ISSUE:'Address problem', FUTURE_DELIVERY_REQUESTED:'Asked for a later day', CUSTOMER_REFUSED:'Refused at the door', COD_NOT_READY:'Cash not ready' };
+const LANG = { en:'English', hinglish:'Hinglish', hi:'Hindi', ta:'Tamil' };
+const STATUS = { new:['New', ''], in_progress:['Agent chatting', ''], resolved:['Resolved', 'p-good'], needs_ops:['Needs you', 'p-warn'], write_pending:['Not saved in TMS yet', 'p-warn'],
+  human:['With the desk', 'p-blue'], opted_out:['Said STOP', 'p-bad'], closed_abuse:['Closed, abusive', 'p-bad'] };
+const HANDOFF = { 'customer asked for a human':'Asked for a person', 'could not understand':"Agent couldn't understand them", 'conversation loop':'Agent was going in circles',
+  'no reply after one reminder':'No reply after one reminder', 'wants delivery beyond the re-attempt window':'Wants a day more than 3 days away', 'agent handed to ops':'Agent handed it over' };
+const TMS_ACTION = { reattempt:'re-attempt', address:'new address', address_update:'new address', 'payment-mode':'switch to prepaid', prepaid:'switch to prepaid', rto:'return to brand', 'opt-out':'STOP request' };
+const words = (map, k) => map[k] || String(k || '').replaceAll('_', ' ').toLowerCase();
+const cap = (s) => s ? s[0].toUpperCase() + s.slice(1) : s;
+
+// The API sends UTC. SQLite drops the offset, so add it back or every time is hours off.
+const when = (at) => new Date(/(Z|[+-]\d\d:?\d\d)$/.test(at) ? at : at + 'Z');
+const clock = (at) => when(at).toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+function stamp(at) { const d = when(at); return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { day:'numeric', month:'short' }) + ', ') + clock(at); }
+const mins = (at) => Math.max(0, (Date.now() - when(at)) / 60000);
+function span(m) { return m < 1 ? 'under a minute' : m < 60 ? Math.floor(m) + ' min' : m < 1440 ? Math.floor(m / 60) + ' h ' + Math.floor(m % 60) + ' min' : Math.floor(m / 1440) + ' d'; }
+const short = (m) => m < 1 ? 'now' : m < 60 ? Math.floor(m) + ' min' : m < 1440 ? Math.floor(m / 60) + ' h' : Math.floor(m / 1440) + ' d';
+const dur = (s) => s < 60 ? Math.round(s) + ' sec' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h';
+const pct = (x) => (x * 100).toFixed(1).replace(/\.0$/, '') + '%';
+const day = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString('en-IN', { weekday:'short', day:'numeric', month:'short' });
+function outcomeText(o) {
+  if (!o || !o.action) return '';
+  if (o.action === 'reattempt') return `Re-attempt booked for ${day(o.date)}, ${o.slot}`;
+  if (o.action === 'address_update') return `Address corrected to ${[o.line1, o.landmark !== '-' && o.landmark, o.city, o.pincode].filter(Boolean).join(', ')}`;
+  if (o.action === 'prepaid') return 'Switched to prepaid, payment link sent';
+  if (o.action === 'rto') return 'Going back to the brand' + (o.reason ? `: ${o.reason}` : '');
+  if (o.action === 'resolved_by_ops') return 'Closed by the desk';
+  return cap(words({}, o.action));
 }
-async function loadList() {
+const needsYou = (c) => c.status === 'needs_ops' || c.status === 'write_pending';
+const waitingSince = (c) => c.handoff_at || c.last_customer_at || c.created_at;
+
+// ---- API ----
+class ApiError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+async function api(path, body) {
+  let r;
+  try { r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type':'application/json', 'X-Ops-Token': token }, body: body && JSON.stringify(body) }); }
+  catch { throw new ApiError(0, "Can't reach the server. Check your connection and try again."); }
+  if (r.ok) return r.json();
+  let msg = '';
+  try { const d = (await r.json()).detail; msg = typeof d === 'string' ? d : ''; } catch { /* not JSON */ }
+  if (r.status === 401) showGate();
+  throw new ApiError(r.status, cap(msg) || `Something went wrong on the server (${r.status}). Try again.`);
+}
+let toastTimer;
+function toast(msg, bad, link) {
+  const t = $('toast'); t.className = bad ? 'bad' : ''; t.replaceChildren(msg); if (link) t.append(link);
+  t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, bad || link ? 9000 : 4000);
+}
+function ask(title, body, yes, danger) {
+  $('ask-t').textContent = title; $('ask-b').textContent = body; $('ask-yes').textContent = yes; $('ask-yes').className = danger ? 'danger' : 'primary';
+  const d = $('ask'); d.returnValue = ''; d.showModal();
+  return new Promise(res => { d.onclose = () => res(d.returnValue === 'yes'); });
+}
+$('ask-no').onclick = () => $('ask').close(''); $('ask-yes').onclick = () => $('ask').close('yes');
+// Runs one desk action with its button disabled, so a double click can't send it twice.
+async function run(btn, fn, done) {
+  btn.disabled = true;
+  try { const r = await fn(); if (done) toast(done); return r; }
+  catch (e) { if (e.status !== 401) toast(e.message, true); return null; }
+  finally { btn.disabled = false; await refresh(); }
+}
+
+// ---- Who you are, and the token ----
+let token = store.get('opsToken') || '';
+let agent = store.get('opsAgent') || 'ops';
+$('agent').value = agent;
+const showMe = () => { $('me').textContent = agent === 'ops' ? 'Set your name' : agent; }; showMe();
+$('agent').addEventListener('input', () => { agent = $('agent').value.trim() || 'ops'; store.set('opsAgent', agent); showMe(); });
+// A link such as /ops#password=... signs people in directly. The part after # never reaches the server or its logs.
+const linked = location.hash.match(/^#password=(.+)$/);
+if (linked) { try { token = decodeURIComponent(linked[1]); } catch { token = linked[1]; } store.set('opsToken', token); history.replaceState(null, '', location.pathname); }
+$('signout').onclick = () => { store.set('opsToken', ''); location.reload(); };
+let gated = false;
+function setGate(on) { gated = on; $('gate').hidden = !on; ['goals', 'funnel', 'main', 'poll', 'demo-menu', 'me-menu'].forEach(id => { $(id).hidden = on; }); document.body.classList.toggle('gated', on); }
+function showGate() { if (!gated) { setGate(true); if (token) gateError('The saved password no longer works. Enter the current one.'); $('gate-token').focus(); $('live').textContent = ''; } }
+function gateError(msg) { $('gate-err').textContent = msg; $('gate-err').hidden = !msg; }
+$('gate-show').onclick = () => { const f = $('gate-token'), on = f.type === 'password'; f.type = on ? 'text' : 'password'; $('gate-show').textContent = on ? 'Hide' : 'Show'; $('gate-show').setAttribute('aria-pressed', on); f.focus(); };
+$('gate').addEventListener('submit', async (e) => {
+  e.preventDefault(); const go = $('gate-go');
+  token = $('gate-token').value.trim();
+  if (!token) { gateError('Enter the password first.'); $('gate-token').focus(); return; }
+  go.disabled = true; go.textContent = 'Signing in…';
+  try { await api('/api/ops/config'); store.set('opsToken', token); gateError(''); $('gate-token').value = ''; setGate(false); start(); }
+  catch (err) { gateError(err.status === 401 ? "That password isn't right. Check for missing letters or spaces and try again." : err.message); $('gate-token').select(); }
+  finally { go.disabled = false; go.textContent = 'Sign in'; }
+});
+document.addEventListener('click', (e) => document.querySelectorAll('.menu[open]').forEach(m => { if (!m.contains(e.target)) m.open = false; }));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
+
+// ---- Goals from the client brief ----
+function goal(label, value, target, met) { return el('div', { class:'goal' }, el('div', { class:'l' }, label), el('div', { class:'v' }, value), el('div', { class:'t' + (met === null ? '' : met ? ' met' : ' miss') }, target + (met === null ? '' : met ? ' ✓ on target' : ' · off target'))); }
+function filters() {
   const p = new URLSearchParams();
-  [['status','f-status'],['reason_code','f-reason'],['language','f-lang'],['brand','f-brand'],['q','f-q']].forEach(([k,id]) => { if ($(id).value) p.set(k, $(id).value); });
-  const d = await api('/api/ops/conversations?' + p.toString());
-  const tb = $('rows'); tb.replaceChildren();
-  d.items.forEach(c => {
-    const tr = el('tr', {class: 'row' + (c.id === selected ? ' sel' : '')});
-    tr.appendChild(el('td', {}, c.awb)); tr.appendChild(el('td', {}, c.brand || ''));
-    tr.appendChild(el('td', {}, (c.reason_code || '').replaceAll('_',' ').toLowerCase()));
-    tr.appendChild(el('td', {}, c.language || ''));
-    const st = el('td'); st.appendChild(el('span', {class:'pill s-' + c.status}, c.status)); tr.appendChild(st);
-    tr.appendChild(el('td', {}, (c.outcome && c.outcome.action) || ''));
-    tr.addEventListener('click', () => { selected = c.id; loadDetail(); loadList(); });
-    tb.appendChild(tr);
-  });
-  if (!d.items.length) { const tr = el('tr'); const td = el('td', {colspan:6, class:'empty'}, 'No conversations yet. Create a demo NDR or poll the TMS feed.'); tr.appendChild(td); tb.appendChild(tr); }
+  [['reason_code', 'f-reason'], ['language', 'f-lang'], ['brand', 'f-brand']].forEach(([k, id]) => { if ($(id).value) p.set(k, $(id).value); });
+  return p;
 }
-// The detail panel is rebuilt only when the conversation actually changes, and the ops reply box
-// is kept across rebuilds, so live refresh never wipes what the agent is typing.
-let lastSig = null;
+const TABS = [['needs', 'Needs you', ['needs_ops', 'write_pending']], ['desk', 'Desk', ['human']], ['active', 'Agent', ['in_progress', 'new']], ['done', 'Finished', ['resolved', 'opted_out', 'closed_abuse']], ['all', 'All', []]];
+let tab = 'needs', tabChosen = false;
+function renderMetrics(m) {
+  const any = m.contacted > 0;
+  $('goals').replaceChildren(
+    goal('Rescued', any ? pct(m.rescued_pct) : '–', `${m.rescued} of ${m.contacted} customers contacted`, null),
+    goal('Contacted within 30 min', m.contacted_within_30m_pct == null ? '–' : pct(m.contacted_within_30m_pct), 'Goal: every customer', m.contacted_within_30m_pct == null ? null : m.contacted_within_30m_pct >= 1),
+    goal('Returned to brand (RTO)', any ? pct(m.rto_rate) : '–', 'Goal: below 24%', any ? m.rto_rate < .24 : null),
+    goal('Median time to resolve', m.median_time_to_resolve_s == null ? '–' : dur(m.median_time_to_resolve_s), 'Goal: under 2 h', m.median_time_to_resolve_s == null ? null : m.median_time_to_resolve_s < 7200),
+    goal('Cost per rescue', m.cost_per_rescued_inr == null ? '–' : '₹' + m.cost_per_rescued_inr.toFixed(2), 'Goal: ₹10 or less', m.cost_per_rescued_inr == null ? null : m.cost_per_rescued_inr <= 10));
+  const f = $('funnel'); f.replaceChildren();
+  [[m.ndrs, 'failed deliveries'], [m.contacted, 'contacted'], [m.replied, 'replied'], [m.reattempts_booked, 're-attempts booked'], [m.opted_out, 'said STOP']]
+    .forEach(([n, l], i) => { if (i) f.append('  ·  '); f.append(el('b', {}, String(n)), ' ' + l); });
+  const count = (sts) => sts.length ? sts.reduce((n, s) => n + (m.by_status[s] || 0), 0) : m.ndrs;
+  const waiting = count(TABS[0][2]);
+  if (!tabChosen && !waiting) tab = 'all';
+  TABS.forEach(([id, label, sts]) => {
+    let b = $('tab-' + id);
+    if (!b) { b = el('button', { id:'tab-' + id }, label, el('i')); b.onclick = () => { tab = id; tabChosen = true; refresh(); }; $('tabs').append(b); }
+    b.setAttribute('aria-pressed', tab === id); b.lastChild.textContent = count(sts); b.classList.toggle('hot', id === 'needs' && waiting > 0);
+  });
+  document.title = (waiting ? `(${waiting}) ` : '') + 'NDR Rescue · Ops console';
+}
+
+// ---- Queue ----
+let selected = null, listSig = '';
+function renderList(d) {
+  const items = d.items.slice();
+  if (tab === 'needs') items.sort((a, b) => when(waitingSince(a)) - when(waitingSince(b)));   // longest wait first
+  const minute = Math.floor(Date.now() / 60000);
+  const sig = JSON.stringify([tab, selected, minute, d]);
+  if (sig === listSig) return;
+  listSig = sig;
+  const box = $('rows'), top = box.scrollTop, focused = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+  box.replaceChildren(...items.map(c => {
+    const wait = needsYou(c), m = mins(wait ? waitingSince(c) : (c.last_message ? c.last_message.at : c.created_at));
+    const why = c.status === 'needs_ops' ? words(HANDOFF, c.handoff_reason || 'agent handed to ops') : c.status === 'resolved' ? outcomeText(c.outcome) || 'Resolved' : c.status === 'human' && c.handled_by ? 'With ' + c.handled_by : STATUS[c.status] ? STATUS[c.status][0] : c.status;
+    const who = c.last_message && { customer:'', agent:'Agent: ', ops:'Desk: ' }[c.last_message.sender];
+    const b = el('button', { class:'row', 'data-id': c.id, 'aria-current': c.id === selected },
+      el('span', {}, el('span', { class:'name' }, c.customer || c.awb), el('span', { class:'why' }, c.brand || ''), el('span', { class:'when' + (wait && m > 30 ? ' late' : '') }, wait ? 'waiting ' + short(m) : short(m))),
+      el('span', {}, el('span', { class:'pill ' + (STATUS[c.status] || ['', ''])[1] }, why)),
+      wait && c.last_customer_text ? el('span', { class:'last' }, `“${c.last_customer_text}”`) : c.last_message ? el('span', { class:'last' }, (who || '') + c.last_message.text) : null,
+      el('span', { class:'why' }, `${words(REASON, c.reason_code)} · ${words(LANG, c.language)} · ${c.awb}`));
+    b.onclick = () => select(c.id);
+    return b;
+  }));
+  if (!items.length) {
+    const filtered = $('f-q').value || filters().toString();
+    box.append(el('div', { class:'empty' }, filtered ? 'Nothing matches these filters.' : tab === 'needs' ? 'Nobody is waiting for you. The agent is handling the rest.' : tab === 'all' ? 'No conversations yet. Create a demo NDR or check for new NDRs.' : 'Nothing here right now.'));
+  } else if (d.total > items.length) box.append(el('div', { class:'empty' }, `Showing the newest ${items.length} of ${d.total}. Search or filter to find the rest.`));
+  box.scrollTop = top;
+  if (focused) { const f = box.querySelector(`[data-id="${CSS.escape(focused)}"]`); if (f) f.focus({ preventScroll:true }); }
+}
+function select(id) { selected = id; document.body.classList.add('open'); listSig = ''; document.querySelectorAll('.row').forEach(r => r.setAttribute('aria-current', r.dataset.id === id)); loadDetail().catch(e => { if (e.status !== 401) toast(e.message, true); }); }
+
+// ---- Conversation. Built once per conversation, then updated in place: the reply box and the outcome form are
+// never rebuilt by the live refresh, so nothing being typed is lost. ----
+let view = null;
 const drafts = {};
-let replyBox = null;
-let actionBox = null;
-function getActionBox(c) {
-  // Persistent like the reply box, so a live refresh never wipes a half-filled form.
-  if (actionBox && actionBox.dataset.conv === c.id) return actionBox;
-  const box = el('details', {class:'outcome'}); box.dataset.conv = c.id;
-  box.appendChild(el('summary', {}, 'Write an outcome to the TMS'));
-  const row = el('div', {class:'actions'});
-  const sel = el('select', {'aria-label':'Outcome'});
-  [['reattempt','Book re-attempt'],['address','Update address'],['prepaid','Switch to prepaid'],['rto','Confirm return (RTO)']]
-    .forEach(([v,l]) => { const o = el('option', {value:v}, l); sel.appendChild(o); });
-  const date = el('input', {type:'date', 'aria-label':'Date'});
-  const slot = el('select', {'aria-label':'Slot'}); ['morning','afternoon','evening'].forEach(x => slot.appendChild(el('option', {value:x}, x)));
-  const line1 = el('input', {placeholder:'House / flat, street', size:'22', 'aria-label':'Address line 1'});
-  const lm = el('input', {placeholder:'Landmark', size:'12', 'aria-label':'Landmark'});
-  const pin = el('input', {placeholder:'Pincode', size:'7', 'aria-label':'Pincode'});
-  const reason = el('input', {placeholder:'Reason', size:'18', 'aria-label':'Reason'});
-  const go = el('button', {class:'primary'}, 'Write to TMS');
-  const msg = el('span', {class:'hint'});
-  const show = () => { const a = sel.value;
-    date.style.display = slot.style.display = a === 'reattempt' ? '' : 'none';
-    line1.style.display = lm.style.display = pin.style.display = a === 'address' ? '' : 'none';
-    reason.style.display = a === 'rto' ? '' : 'none'; };
-  sel.addEventListener('change', show); show();
-  go.addEventListener('click', async () => {
-    msg.textContent = 'Writing…';
-    try {
-      const r = await api(`/api/ops/conversations/${c.id}/action`, {method:'POST', body: JSON.stringify({agent: $('agent').value,
-        action: sel.value, date: date.value, slot: slot.value, line1: line1.value, landmark: lm.value, pincode: pin.value, reason: reason.value})});
-      msg.textContent = 'Done: status ' + r.status;
-    } catch (e) { msg.textContent = e.message; }
-    lastSig = null; await loadDetail(); await loadList(); await loadMetrics();
-  });
-  [sel, date, slot, line1, lm, pin, reason, go, msg].forEach(x => row.appendChild(x));
-  box.appendChild(row);
-  actionBox = box; return box;
-}
-const savedW = localStorage.getItem('opsChatW'); if (savedW) document.documentElement.style.setProperty('--chat-w', savedW);
-function makeSplitter(cols) {
-  const h = el('div', {class:'split', title:'Drag to resize'});
+const savedW = store.get('opsChatW'); if (savedW) document.documentElement.style.setProperty('--chat-w', savedW);
+function splitter(cols) {
+  const h = el('div', { class:'split', title:'Drag to resize', role:'separator', 'aria-orientation':'vertical', 'aria-label':'Resize chat and details', tabindex:0 });
+  const set = (p) => { const v = Math.min(80, Math.max(30, p)).toFixed(1) + '%'; document.documentElement.style.setProperty('--chat-w', v); store.set('opsChatW', v); };
   h.addEventListener('pointerdown', (ev) => {
     h.setPointerCapture(ev.pointerId); h.classList.add('drag');
-    const move = (e) => {
-      const r = cols.getBoundingClientRect();
-      const pct = Math.min(80, Math.max(30, (e.clientX - r.left) / r.width * 100)).toFixed(1) + '%';
-      document.documentElement.style.setProperty('--chat-w', pct); localStorage.setItem('opsChatW', pct);
-    };
-    const up = () => { h.classList.remove('drag'); h.removeEventListener('pointermove', move); h.removeEventListener('pointerup', up); };
-    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up);
+    const move = (e) => { const r = cols.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+    const up = () => { h.classList.remove('drag'); h.removeEventListener('pointermove', move); };
+    h.addEventListener('pointermove', move); h.addEventListener('pointerup', up, { once:true }); h.addEventListener('pointercancel', up, { once:true });
   });
+  h.addEventListener('keydown', (e) => { const d = { ArrowLeft:-3, ArrowRight:3 }[e.key]; if (d) { e.preventDefault(); set(cols.firstChild.offsetWidth / cols.offsetWidth * 100 + d); } });
   return h;
 }
-function getReplyBox(c) {
-  if (replyBox && replyBox.dataset.conv === c.id) return replyBox;
-  const box = el('div'); box.dataset.conv = c.id;
-  const ta = el('textarea', {placeholder:'Reply as ' + $('agent').value + ' (no refunds, discounts or free delivery)'});
-  ta.value = drafts[c.id] || '';
-  ta.addEventListener('input', () => { drafts[c.id] = ta.value; });
-  const send = el('button', {class:'primary', style:'margin-top:6px'}, 'Send');
+function buildView(c) {
+  const v = { id: c.id, c, sigs: {}, lastMsg: 0 };
+  const path = (p) => `/api/ops/conversations/${c.id}/${p}`;
+  v.takeover = (btn) => run(btn, () => api(path('takeover'), { agent }), 'You have this conversation. The agent will stay quiet.').then(() => { if (view === v && v.c.status === 'human') v.ta.focus(); });
+  v.head = el('div', { class:'dhead' }); v.state = el('div', { class:'state' });
+  v.chat = el('div', { class:'chat', tabindex:0, 'aria-label':'Messages' });
+
+  v.stick = true;   // stay on the newest message when the reply box or the outcome form takes space from the chat
+  v.chat.addEventListener('scroll', () => { v.stick = v.chat.scrollHeight - v.chat.scrollTop - v.chat.clientHeight < 60; });
+  new ResizeObserver(() => { if (v.stick) v.chat.scrollTop = v.chat.scrollHeight; }).observe(v.chat);
+
+  v.ta = el('textarea', { 'aria-label':'Reply to the customer', placeholder:'Reply to the customer. Never promise refunds, discounts or free delivery.', maxlength:1000 });
+  v.ta.value = drafts[c.id] || ''; v.ta.addEventListener('input', () => { drafts[c.id] = v.ta.value; v.err.hidden = true; });
+  v.err = el('p', { class:'err', role:'alert', hidden:true });
+  const send = el('button', { class:'primary' }, 'Send');
   const doSend = async () => {
-    if (!ta.value.trim()) return;
-    try { await api(`/api/ops/conversations/${c.id}/messages`, {method:'POST', body: JSON.stringify({agent: $('agent').value, text: ta.value})}); }
-    catch (e) { alert(e.message); return; }
-    ta.value = ''; drafts[c.id] = ''; lastSig = null; await loadDetail(); ta.focus();
+    const text = v.ta.value.trim(); if (!text || send.disabled) return;
+    send.disabled = true; v.err.hidden = true;
+    try { await api(path('messages'), { agent, text }); if (v.ta.value.trim() === text) { v.ta.value = ''; drafts[c.id] = ''; } await refresh(); }
+    catch (e) { v.err.textContent = 'Not sent. ' + e.message; v.err.hidden = false; }
+    finally { send.disabled = false; if (view === v) v.ta.focus(); }
   };
-  send.addEventListener('click', doSend);
-  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); doSend(); } });
-  box.appendChild(ta); box.appendChild(send); box.appendChild(el('span', {class:'hint'}, '⌘/Ctrl + Enter to send'));
-  replyBox = box; return box;
+  send.onclick = doSend;
+  v.ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); doSend(); } });
+  v.composer = el('div', { class:'composer' }, v.ta, v.err, el('div', { class:'r' }, send, el('span', { class:'hint' }, 'Ctrl or ⌘ + Enter to send')));
+  const take = el('button', {}, 'Take over to reply'); take.onclick = () => v.takeover(take);
+  v.locked = el('div', { class:'composer' }, el('div', { class:'r', style:'margin:0' }, take, el('span', { class:'hint' }, 'The agent stops replying while you have the conversation.')));
+
+  v.outcome = buildOutcome(v, path);
+  v.info = el('dl'); v.tl = el('ul', { class:'tl' });
+  v.tech = el('input', { type:'checkbox' }); v.tech.checked = store.get('opsTech') === '1';
+  v.tech.onchange = () => { store.set('opsTech', v.tech.checked ? '1' : '0'); v.sigs.tl = ''; updateView(v, v.c); };
+  const cols = el('div', { class:'cols' });
+  cols.append(el('div', { class:'chatcol' }, v.chat, v.composer, v.locked, v.outcome), splitter(cols),
+    el('div', { class:'side' }, el('h3', {}, 'Shipment'), v.info, el('h3', {}, 'What happened'), el('label', {}, v.tech, 'Show messages and technical details'), v.tl));
+  $('detail').replaceChildren(v.head, v.state, cols);
+  return v;
+}
+// Same rule as the server: today to 3 days ahead in India time, never a Sunday, and no "today" after 5 pm.
+function allowedDays() {
+  const ist = new Date(Date.now() + 5.5 * 3600e3), out = [];
+  for (let i = ist.getUTCHours() >= 17 ? 1 : 0; i <= 3; i++) { const d = new Date(ist.getTime() + i * 864e5); if (d.getUTCDay() !== 0) out.push([d.toISOString().slice(0, 10), i]); }
+  return out;
+}
+function buildOutcome(v, path) {
+  const c = v.c, f = (label, node) => el('label', {}, label, node);
+  const opts = (o) => o.map(([val, l]) => el('option', { value:val }, l));
+  const allowed = c.allowed_actions || [];
+  const kind = el('select', {}, opts([['reattempt', 'Book a re-attempt', 'reattempt'], ['address', 'Correct the address', 'address_update'], ['prepaid', 'Switch to prepaid', 'prepaid'], ['rto', 'Return to the brand', 'rto']].filter(x => allowed.includes(x[2]))));
+  const date = el('select', {}, opts(allowedDays().map(([iso, i]) => [iso, (i === 0 ? 'Today, ' : i === 1 ? 'Tomorrow, ' : '') + day(iso)])));
+  const slot = el('select', {}, opts([['morning', 'Morning'], ['afternoon', 'Afternoon'], ['evening', 'Evening']]));
+  const line1 = el('input', { size:24, autocomplete:'off' }), lm = el('input', { size:16, autocomplete:'off' }), pin = el('input', { size:7, inputmode:'numeric', maxlength:6, autocomplete:'off' });
+  const reason = el('input', { size:26, placeholder:'Customer does not want it', autocomplete:'off' });
+  const fields = { reattempt:[f('Day', date), f('Time', slot)], address:[f('House or flat, street', line1), f('Landmark', lm), f('Pincode', pin)], prepaid:[], rto:[f('Reason', reason)] };
+  const go = el('button', { class:'primary' }), err = el('p', { class:'err', role:'alert', hidden:true });
+  const LABEL = { reattempt:'Book re-attempt', address:'Save address', prepaid:'Switch to prepaid', rto:'Return to brand' };
+  const show = () => { Object.entries(fields).forEach(([k, fs]) => fs.forEach(x => { x.hidden = k !== kind.value; })); go.textContent = LABEL[kind.value]; err.hidden = true; };
+  kind.onchange = show;
+  go.onclick = async () => {
+    const action = kind.value; err.hidden = true;
+    const fail = (m) => { err.textContent = m; err.hidden = false; };
+    if (action === 'address' && line1.value.trim().length < 3) return fail('Add the house or flat number and street.');
+    if (action === 'address' && !/^\d{6}$/.test(pin.value.trim())) return fail('The pincode needs 6 digits.');
+    if (action === 'rto' && !await ask('Return this shipment to ' + (c.brand || 'the brand') + '?', 'The delivery is cancelled in the TMS and the customer is told. This cannot be undone from the console.', 'Return it', true)) return;
+    if (action === 'prepaid' && !await ask('Switch this order to prepaid?', 'The TMS creates a payment link and the customer gets it in the chat.', 'Switch to prepaid')) return;
+    go.disabled = true; go.textContent = 'Saving…';
+    try {
+      const r = await api(path('action'), { agent, action, date: date.value, slot: slot.value, line1: line1.value, landmark: lm.value, pincode: pin.value.trim(), reason: reason.value });
+      if (r.status === 'resolved') { toast('Saved in the TMS. The customer has been told.'); v.outcome.open = false; }
+      else if (r.status === 'write_pending') fail("The TMS is not answering. This isn't saved yet and will be retried automatically.");
+      else fail('Not booked. The latest message in the chat says why.');
+    } catch (e) { fail('Not saved. ' + e.message); }
+    finally { go.disabled = false; go.textContent = LABEL[kind.value]; await refresh(); }
+  };
+  show();
+  return el('details', { class:'outcome' }, el('summary', {}, 'Book the outcome yourself'),
+    el('div', { class:'form' }, f('Outcome', kind), Object.values(fields).flat(), go, err, el('p', { class:'hint' }, 'This writes to the TMS and messages the customer.')));
+}
+function eventText(e) {
+  const d = e.detail || {}, who = d.agent && d.agent !== 'ops' ? d.agent : 'Desk', act = words(TMS_ACTION, d.action);
+  switch (e.type) {
+    case 'NDR_RECEIVED': return `Delivery failed: ${words(REASON, d.reason).toLowerCase()}` + (d.attempt_no ? ` (attempt ${d.attempt_no})` : '');
+    case 'MESSAGE_SENT': return d.by === 'ops' ? 'Desk sent a message' : 'Agent sent a message';
+    case 'MESSAGE_RECEIVED': return 'Customer replied';
+    case 'TMS_WRITE_REQUESTED': return `Sending to the TMS: ${act}`;
+    case 'TMS_WRITE_OK': return `Saved in the TMS: ${act}` + (d.attempts > 1 ? ` (after ${d.attempts} tries)` : '');
+    case 'TMS_WRITE_FAILED': return `TMS did not answer: ${act} not saved`;
+    case 'TMS_WRITE_REJECTED': return `TMS refused the ${act}` + (d.error ? `: ${d.error}` : '');
+    case 'TMS_WRITE_DEDUPED': return `Already saved, not sent twice: ${act}`;
+    case 'WRITE_SKIPPED_ALREADY_ACTIONED': return 'Already booked in the TMS, so nothing was written';
+    case 'WRITE_RETRY_GAVE_UP': return 'TMS still down after several retries, handed to the desk';
+    case 'STATUS': return `${words(STATUS_TEXT, d.from)} → ${words(STATUS_TEXT, d.to)}`;
+    case 'OUTCOME_CAPTURED': return `Outcome agreed: ${words(TMS_ACTION, d.action)}`;
+    case 'HANDOFF': return `Handed to the desk: ${words(HANDOFF, d.reason).toLowerCase()}`;
+    case 'HUMAN_TAKEOVER': return `${who} took over`;
+    case 'HUMAN_RELEASED': return `${who} handed back to the agent`;
+    case 'OPS_ACTION': return `${who} booked an outcome: ${act}`;
+    case 'RESOLVED_BY_OPS': return `${who} closed the conversation`;
+    case 'REMINDER_SENT': return 'Reminder sent (only one is ever sent)';
+    case 'LANGUAGE_SWITCH': return `Switched to ${words(LANG, d.to)}`;
+    case 'SAFETY_BLOCK': return `Blocked a message that promised money off or a refund${d.by ? ' (' + d.by + ')' : ''}`;
+    case 'TMS_OPT_OUT': return 'STOP saved in the TMS';
+    case 'PINCODE_REJECTED': return `Pincode rejected: ${d.reason || 'not valid'}`;
+    case 'WRONG_NUMBER': return 'Customer says this is the wrong number';
+    case 'COURIER_DISPUTE': return 'Customer disputes what the courier reported';
+    default: return cap(words({}, e.type));
+  }
+}
+const STATUS_TEXT = Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v[0]]));
+const ROUTINE = new Set(['MESSAGE_SENT', 'MESSAGE_RECEIVED', 'TMS_WRITE_REQUESTED', 'STATUS', 'OPS_MESSAGE', 'LLM_ASSIST', 'AGENT_RESTARTED', 'NO_PROMISE', 'DATE_OUTSIDE_WINDOW', 'RESUMED_AFTER_STUCK']);
+function stateText(c) {
+  const wait = span(mins(waitingSince(c)));
+  switch (c.status) {
+    case 'needs_ops': return `${words(HANDOFF, c.handoff_reason || 'agent handed to ops')}. Waiting for you for ${wait}.`;
+    case 'write_pending': return `The customer agreed, but the TMS did not save it (${outcomeText(c.outcome).replace(/ booked/, '')}). It retries automatically, or you can retry now.`;
+    case 'human': return `${c.handled_by && c.handled_by !== 'ops' ? c.handled_by : 'The desk'} has this conversation. The agent is quiet until it is handed back.`;
+    case 'resolved': return (outcomeText(c.outcome) || 'Resolved') + '.';
+    case 'opted_out': return 'This customer said STOP. Nobody may message them again.';
+    case 'closed_abuse': return 'Closed politely after abusive messages. Nothing was booked.';
+    default: return c.last_message && c.last_message.sender === 'customer' ? 'The agent is replying.' : 'The agent is waiting for the customer to reply.';
+  }
+}
+function changed(v, key, val) { const s = JSON.stringify(val); if (v.sigs[key] === s) return false; v.sigs[key] = s; return true; }
+function updateView(v, c) {
+  v.c = c;
+  const n = c.ndr || {}, a = n.address || {}, cust = n.customer || {}, done = ['resolved', 'closed_abuse', 'opted_out'].includes(c.status), stopped = c.status === 'opted_out' || (c.state || {}).stage === 'opted_out';
+  const path = (p) => `/api/ops/conversations/${c.id}/${p}`;
+  if (changed(v, 'head', [c.status])) {
+    const back = el('button', { id:'back' }, '← Queue'); back.onclick = () => document.body.classList.remove('open');
+    v.head.replaceChildren(back, el('div', { class:'who' }, el('h2', {}, cust.name || c.customer || c.awb), el('div', { class:'sub' }, `${c.brand || ''} · ${c.awb} · ${c.phone}`)),
+      // Demo only: in production the customer is on WhatsApp. This opens the page that stands in for their phone.
+      el('a', { href:'/chat/' + c.id, target:'_blank', rel:'noopener', title:"Demo only: opens the customer's side, which stands in for their WhatsApp" }, "Customer's phone (demo) ↗"));
+    const add = (label, cls, fn) => { const b = el('button', { class:cls }, label); b.onclick = () => fn(b); v.head.append(b); };
+    if (!stopped && !done) add('Close without booking', '', async (b) => {
+      if (await ask('Close without booking anything?', 'Nothing is written to the TMS, so the courier sees no change. To book a slot or a return, use “Book the outcome yourself”.', 'Close it')) run(b, () => api(path('resolve'), { agent, note:'resolved by desk' }), 'Closed.'); });
+    if (c.status === 'human') add('Hand back to agent', '', (b) => run(b, () => api(path('release'), {}), 'Handed back. The agent has picked it up.'));
+    else if (!stopped && !done) add('Take over', c.status === 'write_pending' ? '' : 'primary', v.takeover);
+    if (c.status === 'write_pending') add('Retry TMS now', 'primary', async (b) => { const r = await run(b, () => api(path('retry-write'), {})); if (r) toast(r.status === 'write_pending' ? 'The TMS is still not answering. It will keep retrying.' : 'Saved in the TMS.', r.status === 'write_pending'); });
+    v.composer.hidden = c.status !== 'human' || stopped; v.locked.hidden = done || stopped || c.status === 'human'; v.outcome.hidden = done || stopped;
+  }
+  const st = stateText(c);
+  if (changed(v, 'state', [c.status, st])) { v.state.className = 'state ' + (STATUS[c.status] || ['', ''])[1]; v.state.replaceChildren(el('span', {}, st)); }
+  const fresh = c.messages.filter(m => m.id > v.lastMsg);
+  if (fresh.length) {
+    const atBottom = !v.lastMsg || v.stick;
+    fresh.forEach(m => v.chat.append(el('div', { class:'m ' + m.sender }, el('small', {}, ({ customer: c.customer || 'Customer', agent:'Agent', ops:'Desk' }[m.sender] || m.sender) + ' · ' + stamp(m.at)), m.text)));
+    v.lastMsg = c.messages[c.messages.length - 1].id;
+    if (atBottom) v.chat.scrollTop = v.chat.scrollHeight;
+  }
+  if (changed(v, 'info', [n, c.language])) {
+    const rows = [['Failed because', words(REASON, c.reason_code)], ['Courier wrote', n.courier_remark], ['Attempt', n.attempt_no], ['Failed at', n.attempted_at && stamp(n.attempted_at)],
+      ['Item', (n.items || []).map(i => i.name).filter(Boolean).join(', ')], ['Payment', [n.payment_mode, n.cod_amount != null && '₹' + n.cod_amount].filter(Boolean).join(' ')],
+      ['Address', [a.line1, a.landmark, a.city, a.pincode].filter(Boolean).join(', ')], ['Language', words(LANG, c.language)]];
+    v.info.replaceChildren(...rows.filter(r => r[1]).flatMap(([k, x]) => [el('dt', {}, k), el('dd', {}, String(x))]));
+  }
+  if (changed(v, 'tl', [c.timeline.length, v.tech.checked])) {
+    const evs = c.timeline.filter((e, i) => v.tech.checked || (!ROUTINE.has(e.type) && !(e.type === 'HANDOFF' && e.detail.reason === 'agent handed to ops' && c.timeline.slice(0, i).some(x => x.type === 'HANDOFF')))).filter((e, i, all) => v.tech.checked || !i || eventText(e) !== eventText(all[i - 1]));
+    v.tl.replaceChildren(...evs.map(e => el('li', { class: /FAILED|REJECTED|ERROR|GAVE_UP|SAFETY/.test(e.type) ? 'bad' : '' }, el('time', {}, stamp(e.at)), eventText(e),
+      v.tech.checked ? el('pre', {}, e.type + ' ' + JSON.stringify(e.detail)) : null)));
+  }
 }
 async function loadDetail() {
-  if (!selected) return;
-  const c = await api('/api/ops/conversations/' + selected);
-  const sig = JSON.stringify([c.id, c.status, c.handled_by, c.messages.length, c.timeline.length]);
-  if (sig === lastSig) return;
-  lastSig = sig;
-  const box = $('detail');
-  const oldChat = box.querySelector('.chat');
-  const wasAtBottom = !oldChat || oldChat.dataset.conv !== c.id || oldChat.scrollHeight - oldChat.scrollTop - oldChat.clientHeight < 40;
-  const prevScroll = oldChat ? oldChat.scrollTop : 0;
-  const ta = replyBox && replyBox.querySelector('textarea');
-  const hadFocus = ta && document.activeElement === ta;
-  const caret = ta ? [ta.selectionStart, ta.selectionEnd] : null;
-  box.replaceChildren();
-  const wrap = el('div', {class:'detail'});
-  wrap.appendChild(el('h2', {}, c.awb + ' · ' + (c.brand || '')));
-  wrap.appendChild(el('div', {class:'meta'}, `${c.customer} ${c.phone} · ${c.city} · ${c.reason_code} · lang ${c.language} · status ${c.status}` + (c.handled_by ? ` · with ${c.handled_by}` : '')));
-  const acts = el('div', {class:'actions'});
-  const mk = (label, cls, fn) => { const b = el('button', {class: cls}, label); b.addEventListener('click', async () => { try { await fn(); } catch (e) { alert(e.message); } lastSig = null; await loadDetail(); await loadList(); await loadMetrics(); }); acts.appendChild(b); };
-  if (c.status !== 'human') mk('Take over', 'primary', () => api(`/api/ops/conversations/${c.id}/takeover`, {method:'POST', body: JSON.stringify({agent: $('agent').value})}));
-  else mk('Hand back to agent', '', () => api(`/api/ops/conversations/${c.id}/release`, {method:'POST', body:'{}'}));
-  if (c.status === 'write_pending') mk('Retry TMS write', 'primary', () => api(`/api/ops/conversations/${c.id}/retry-write`, {method:'POST', body:'{}'}));
-  mk('Mark resolved', '', () => api(`/api/ops/conversations/${c.id}/resolve`, {method:'POST', body: JSON.stringify({agent: $('agent').value, note:'resolved by desk'})}));
-  // Demo only: in production the customer is on WhatsApp. This opens the page that stands in for their phone.
-  const link = el('a', {href: '/chat/' + c.id, target: '_blank', rel: 'noopener', title: "Demo only: opens the customer's side (stands in for their WhatsApp)"}, "Customer's phone (demo) ↗");
-  acts.appendChild(link);
-  wrap.appendChild(acts);
-  const cols = el('div', {class:'cols'});
-  const chatCol = el('div', {class:'chatcol'}); chatCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Conversation'));
-  const chat = el('div', {class:'chat'}); chat.dataset.conv = c.id;
-  c.messages.forEach(m => { const d = el('div', {class:'m ' + m.sender}); d.appendChild(el('small', {}, m.sender + ' · ' + new Date(m.at).toLocaleTimeString())); d.appendChild(document.createTextNode(m.text)); chat.appendChild(d); });
-  chatCol.appendChild(chat);
-  if (c.status === 'human') chatCol.appendChild(getReplyBox(c));
-  if (!['resolved','opted_out'].includes(c.status)) chatCol.appendChild(getActionBox(c));
-  const tlCol = el('div', {class:'tlcol'}); tlCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Shipment timeline'));
-  const tl = el('div', {class:'tl'});
-  c.timeline.forEach(e => { const d = el('div'); d.appendChild(el('b', {}, e.type)); d.appendChild(document.createTextNode(' ' + new Date(e.at).toLocaleString() + ' ')); d.appendChild(el('code', {}, JSON.stringify(e.detail))); tl.appendChild(d); });
-  tlCol.appendChild(tl);
-  cols.appendChild(chatCol); cols.appendChild(makeSplitter(cols)); cols.appendChild(tlCol); wrap.appendChild(cols);
-  box.appendChild(wrap);
-  chat.scrollTop = wasAtBottom ? chat.scrollHeight : prevScroll;
-  const ta2 = replyBox && replyBox.isConnected && replyBox.querySelector('textarea');
-  if (ta2 && hadFocus) { ta2.focus(); if (caret) ta2.setSelectionRange(caret[0], caret[1]); }
+  const id = selected; if (!id) return;
+  const c = await api('/api/ops/conversations/' + id);
+  if (id !== selected) return;   // another conversation was opened meanwhile
+  const first = !view || view.id !== id;
+  if (first) view = buildView(c);
+  updateView(view, c);
+  if (first) view.chat.scrollTop = view.chat.scrollHeight;
 }
-['f-status','f-reason','f-lang'].forEach(id => $(id).addEventListener('change', loadList));
-['f-brand','f-q'].forEach(id => $(id).addEventListener('input', loadList));
-$('demo').addEventListener('click', async () => {
-  try { const d = await api('/api/ops/demo', {method:'POST', body: JSON.stringify({reason_code: $('d-reason').value, language: $('d-lang').value})});
-        selected = d.conversation_id; window.open(d.chat_url, '_blank', 'noopener'); refresh(); } catch (e) { alert(e.message); }
-});
-$('poll').addEventListener('click', async () => { try { const d = await api('/api/ops/poll?max_new=20', {method:'POST'}); refresh(); } catch (e) { alert(e.message); } });
-async function refresh() { try { await Promise.all([loadMetrics(), loadList()]); if (selected) await loadDetail(); } catch (e) { console.log(e); } }
-refresh(); setInterval(refresh, 5000);
+
+// ---- Live refresh. Only the newest one may draw, so a slow older answer can't overwrite a newer filter. ----
+let seq = 0;
+async function refresh() {
+  if (gated) return;
+  const my = ++seq;
+  try {
+    const f = filters(), m = await api('/api/ops/metrics?' + f);
+    if (my !== seq) return;
+    $('signout').hidden = !token; renderMetrics(m);
+    const p = filters(), sts = TABS.find(t => t[0] === tab)[2]; if (sts.length) p.set('status', sts.join(',')); if ($('f-q').value.trim()) p.set('q', $('f-q').value.trim());
+    const d = await api('/api/ops/conversations?' + p);
+    if (my !== seq) return;
+    renderList(d);
+    await loadDetail();
+    $('live').textContent = 'Live'; $('live').className = 'live';
+  } catch (e) { if (e.status !== 401) { console.log(e); $('live').textContent = 'Not updating. ' + e.message; $('live').className = 'live off'; } }
+  finally { document.body.classList.remove('boot'); }
+}
+['f-reason', 'f-lang', 'f-brand'].forEach(id => $(id).addEventListener('change', refresh));
+let typing; $('f-q').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { if ($('f-q').value) { tab = 'all'; tabChosen = true; } refresh(); }, 250); });
+$('poll').onclick = () => { const b = $('poll'); b.textContent = 'Checking…'; run(b, () => api('/api/ops/poll?max_new=20', {})).then(r => { b.textContent = 'Check for new NDRs'; if (r) toast(r.started ? `${r.started} new NDR${r.started > 1 ? 's' : ''}. The agent has messaged them.` : 'No new NDRs.'); }); };
+$('demo').onclick = async () => {
+  const b = $('demo'); b.textContent = 'Creating…';
+  const d = await run(b, () => api('/api/ops/demo', { reason_code: $('d-reason').value, language: $('d-lang').value })); b.textContent = 'Create and open chat';
+  if (!d) return;
+  $('demo-menu').open = false; tab = 'all'; tabChosen = true; select(d.conversation_id); refresh();
+  window.open(d.chat_url, '_blank', 'noopener');
+  toast('Demo NDR created.', false, el('a', { href: d.chat_url, target:'_blank', rel:'noopener' }, "Open the customer's phone"));   // in case the browser blocked the new tab
+};
+Object.entries(REASON).forEach(([k, l]) => ['f-reason', 'd-reason'].forEach(id => $(id).append(el('option', { value:k }, l))));
+Object.entries(LANG).forEach(([k, l]) => ['f-lang', 'd-lang'].forEach(id => $(id).append(el('option', { value:k }, l))));
+let timer;
+async function start() {
+  await refresh();
+  if (!timer) timer = setInterval(refresh, 5000);
+  if (gated || $('f-brand').options.length > 1) return;
+  try { const c = await api('/api/ops/config'); Object.keys(c.brands).filter(b => b !== 'default').sort().forEach(b => $('f-brand').append(el('option', { value:b }, b))); } catch { /* the filter just stays empty */ }
+}
+start();
 </script>
 </body>
 </html>
