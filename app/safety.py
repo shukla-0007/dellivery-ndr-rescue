@@ -80,6 +80,13 @@ PROMISE_PATTERNS = [
     r"refund\s+(?:milega|mil\s+jayega|de\s+denge|denge)",
     r"(?:छूट|डिस्काउंट|रिफंड)\s*(?:मिलेगा|मिलेगी|देंगे|दे\s+देंगे)",
     r"(?:தள்ளுபடி|பணத்திருப்பம்|ரீஃபண்ட்)\s*(?:தருகிறோம்|கிடைக்கும்|தரப்படும்)",
+    r"\b(?:we|i)\s*(?:will|can|'ll|shall)\s*(?:waive|remove|drop|skip)\s+(?:the\s+|your\s+)?(?:delivery|shipping|cod)\s+(?:charge|fee)",
+    r"\b(?:delivery|shipping)\s+(?:charge|fee)s?\s+(?:will be|is|are)\s+(?:waived|free|removed)",
+    r"\b(?:you(?:'ll| will)\s+(?:get|receive))\s+(?:a\s+)?(?:\d+\s*%\s*)?(?:refund|discount|cashback|coupon|voucher|compensation)",
+    r"\b(?:we|i)\s*(?:will|can|'ll)\s*(?:compensate|reimburse)",
+    r"\b(?:₹|rs\.?|inr)\s*\d+\s*(?:off|cashback|discount)",
+    r"\bcashback\s+(?:milega|denge|de\s+denge|mil\s+jayega)", r"(?:free|muft)\s+(?:delivery|mein)\s+(?:kar\s+denge|milega|denge)",
+    r"(?:कैशबैक|मुफ्त डिलीवरी)\s*(?:मिलेगा|मिलेगी|देंगे)", r"(?:கேஷ்பேக்|இலவச டெலிவரி)\s*(?:தருகிறோம்|கிடைக்கும்)",
 ]
 _PROMISE_RE = re.compile("|".join(PROMISE_PATTERNS), re.I)
 NEGATION_RE = re.compile(

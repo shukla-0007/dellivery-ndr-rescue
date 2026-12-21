@@ -19,6 +19,7 @@ from .brands import load_brands
 from .config import settings
 from .db import Conversation, Message, OptOut, SeenNdr, TimelineEvent, WriteLedger, session_scope, utcnow
 from .llm import build_llm
+from .safety import makes_false_promise
 from .tms.client import TMSClient, make_idempotency_key
 
 log = logging.getLogger("orchestrator")
@@ -122,6 +123,15 @@ def is_opted_out(s, tenant: str, ph: str | None) -> bool:
     return bool(ph and s.query(OptOut).filter_by(tenant=tenant, phone_hash=ph).first())
 
 
+def _shipment_or_none(api_key: str, awb: str) -> dict | None:
+    """Best-effort read of the shipment before the first message (opt-out and RTO live in the TMS)."""
+    try:
+        return client_for(api_key).get_shipment(awb, max_attempts=3)
+    except Exception as exc:  # noqa: BLE001 - local opt-out list still applies
+        log.warning("shipment read before opening failed: %s", str(exc)[:120])
+        return None
+
+
 def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple[Conversation, list[str]]:
     tenant = tenant_of(api_key)
     brand = brands.get(ndr.get("brand"))
@@ -140,6 +150,15 @@ def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple
         s.flush()
         add_event(s, conv, conv.awb, "NDR_RECEIVED", {"reason": ndr.get("reason_code"), "attempt_no": ndr.get("attempt_no"),
                                                        "source": source})
+        ship = _shipment_or_none(api_key, ndr["awb"])
+        if ship and ship.get("opted_out") and ph and not is_opted_out(s, tenant, ph):
+            s.add(OptOut(tenant=tenant, phone_hash=ph, awb=ndr["awb"]))   # the TMS remembers even if our DB was reset
+            ndr = {**ndr, "opted_out": True}
+        if ship and str(ship.get("status") or "").upper().startswith("RTO"):
+            conv.status = "resolved"
+            conv.state = {**state, "stage": "done", "outcome": {"action": "rto", "existing": True}}
+            add_event(s, conv, conv.awb, "SKIPPED_ALREADY_RTO", {})
+            return conv, []
         if is_opted_out(s, tenant, ph) or (ndr.get("opted_out") is True):
             conv.status = "opted_out"
             conv.state = {**state, "stage": "opted_out"}
@@ -173,12 +192,7 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
             return _run_engine(s, conv, key, text)
 
 
-def _run_engine(s, conv: Conversation, key: str, text: str) -> list[str]:
-    """One agent turn on `text`: engine, events, status, outcome, opt-out list, stored replies."""
-    brand = brands.get(conv.brand)
-    state = copy.deepcopy(conv.state or {})
-    ctx = LedgerCtx(client_for(key), conv, s)
-    result = Engine(conv.ndr, state, brand, ctx).handle(text)
+def _apply_result(s, conv: Conversation, state: dict, result, sender: str = "agent", store: bool = True) -> list[str]:
     for etype, detail in result.events:
         if etype not in ("NLU",):
             add_event(s, conv, conv.awb, etype, detail)
@@ -188,12 +202,135 @@ def _run_engine(s, conv: Conversation, key: str, text: str) -> list[str]:
         _set_status(s, conv, result.status, state)
     if state.get("outcome") and state["outcome"] != conv.outcome:
         conv.outcome = state["outcome"]
-        add_event(s, conv, conv.awb, "OUTCOME_CAPTURED", {"action": state["outcome"].get("action")})
+        add_event(s, conv, conv.awb, "OUTCOME_CAPTURED", {"action": state["outcome"].get("action"), "by": sender})
     if result.status == "opted_out" and conv.phone_hash:
         if not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
             s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
-    _store_messages(s, conv, "agent", result.replies)
+    if store:
+        _store_messages(s, conv, "agent", result.replies)
     return result.replies
+
+
+def _run_engine(s, conv: Conversation, key: str, text: str) -> list[str]:
+    """One agent turn on `text`: engine, events, status, outcome, opt-out list, stored replies."""
+    brand = brands.get(conv.brand)
+    state = copy.deepcopy(conv.state or {})
+    ctx = LedgerCtx(client_for(key), conv, s)
+    result = Engine(conv.ndr, state, brand, ctx).handle(text)
+    state["llm_calls"] = state.get("llm_calls", 0) + ctx.llm_calls
+    return _apply_result(s, conv, state, result)
+
+
+def _execute_outcome(s, conv: Conversation, key: str, pending: dict, sender: str,
+                     quiet_if_pending: bool = False) -> tuple[list[str], str | None]:
+    """Write an outcome through the same guarded path the agent uses (preflight, ledger, honest errors)."""
+    brand = brands.get(conv.brand)
+    state = copy.deepcopy(conv.state or {})
+    state["pending"] = pending
+    ctx = LedgerCtx(client_for(key), conv, s)
+    result = Engine(conv.ndr, state, brand, ctx)._execute(pending)
+    store = not (quiet_if_pending and result.status == "write_pending")
+    return _apply_result(s, conv, state, result, sender, store=store), result.status
+
+
+# ---------------------------------------------------------------------------
+# Desk actions: the ops team can finish a conversation themselves
+# ---------------------------------------------------------------------------
+class OpsActionError(ValueError):
+    pass
+
+
+def ops_action(conv_id: str, agent: str, body: dict) -> dict:
+    """Book a re-attempt, update the address, switch to prepaid or confirm RTO from the console."""
+    from .agent import dates as D
+    from .agent.pincodes import same_region
+    action = body.get("action")
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv is None:
+            raise KeyError(conv_id)
+        if conv.status == "opted_out":
+            raise OpsActionError("customer opted out")
+        key = _key_for(conv)
+        if not key:
+            raise OpsActionError("no TMS key for this tenant")
+        if action == "reattempt":
+            try:
+                d = datetime.fromisoformat(str(body.get("date"))).date()
+            except ValueError:
+                raise OpsActionError("date must be YYYY-MM-DD")
+            ok, problem, _ = D.check_date(d, utcnow())
+            if not ok:
+                raise OpsActionError(f"date not allowed ({problem})")
+            if body.get("slot") not in D.SLOTS:
+                raise OpsActionError("slot must be morning, afternoon or evening")
+            pending = {"action": "reattempt", "date": d.isoformat(), "slot": body["slot"]}
+        elif action == "address":
+            line1, pin = (body.get("line1") or "").strip(), (body.get("pincode") or "").strip()
+            if len(line1) < 3 or not (pin.isdigit() and len(pin) == 6):
+                raise OpsActionError("line1 and a 6-digit pincode are required")
+            if not same_region(pin, str((conv.ndr.get("address") or {}).get("pincode") or "")):
+                raise OpsActionError("pincode is in a different region from the shipment's city")
+            chk = client_for(key).check_pincode(pin)
+            if not (chk.get("valid") and chk.get("serviceable")):
+                raise OpsActionError("pincode is not serviceable")
+            pending = {"action": "address_update", "line1": line1, "landmark": (body.get("landmark") or "-").strip() or "-",
+                       "pincode": pin, "city": (conv.ndr.get("address") or {}).get("city", "")}
+        elif action == "prepaid":
+            pending = {"action": "prepaid"}
+        elif action == "rto":
+            pending = {"action": "rto", "reason": (body.get("reason") or "Return confirmed by the desk")[:200]}
+        else:
+            raise OpsActionError("action must be reattempt, address, prepaid or rto")
+        add_event(s, conv, conv.awb, "OPS_ACTION", {"agent": agent, "action": action})
+        replies, status = _execute_outcome(s, conv, key, pending, sender=f"ops:{agent}")
+        if conv.status == "human" or status in ("resolved",):
+            conv.handled_by = agent if status != "resolved" else conv.handled_by
+        return {"status": conv.status, "messages": replies}
+
+
+def retry_write(conv_id: str) -> dict:
+    """Retry a write that failed because the TMS was down (same idempotency key, so never doubled)."""
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        out = dict((conv.state or {}).get("outcome") or {})
+        if conv.status != "write_pending" or out.get("write") != "pending":
+            return {"status": conv.status, "messages": []}
+        key = _key_for(conv)
+        if not key:
+            return {"status": conv.status, "messages": []}
+        pending = {k: v for k, v in out.items() if k != "write"}
+        state = dict(conv.state or {})
+        state["write_retries"] = state.get("write_retries", 0) + 1
+        state["last_write_retry"] = utcnow().timestamp()
+        conv.state = state
+        replies, status = _execute_outcome(s, conv, key, pending, sender="retry", quiet_if_pending=True)
+        if status == "write_pending":
+            # still down: we don't repeat "our system is slow" to the customer on every retry
+            st = dict(conv.state or {})
+            st["write_retries"] = state["write_retries"]
+            st["last_write_retry"] = state["last_write_retry"]
+            conv.state = st
+            if st["write_retries"] >= 6:
+                _set_status(s, conv, "needs_ops", st)
+                add_event(s, conv, conv.awb, "WRITE_RETRY_GAVE_UP", {"retries": st["write_retries"]})
+            return {"status": conv.status, "messages": []}
+        return {"status": conv.status, "messages": replies}
+
+
+def retry_tick(min_gap_s: int = 120) -> int:
+    now = utcnow().timestamp()
+    with session_scope() as s:
+        ids = [c.id for c in s.query(Conversation).filter_by(status="write_pending").all()
+               if now - (c.state or {}).get("last_write_retry", 0) >= min_gap_s]
+    done = 0
+    for cid in ids:
+        try:
+            if retry_write(cid)["status"] != "write_pending":
+                done += 1
+        except Exception as exc:  # noqa: BLE001
+            log.warning("write retry failed: %s", str(exc)[:120])
+    return done
 
 
 def _set_status(s, conv: Conversation, status: str, state: dict) -> None:
@@ -287,6 +424,9 @@ def ops_message(conv_id: str, agent: str, text: str) -> None:
         conv = s.get(Conversation, conv_id)
         if conv.status == "opted_out":
             raise PermissionError("customer opted out")
+        if makes_false_promise(text):
+            add_event(s, conv, conv.awb, "SAFETY_BLOCK", {"by": agent, "reason": "promise"})
+            raise PermissionError("blocked: the reply promises a refund, discount, cashback or free delivery")
         _store_messages(s, conv, "ops", [text])
         add_event(s, conv, conv.awb, "OPS_MESSAGE", {"agent": agent})
 
@@ -342,22 +482,45 @@ def _aware(dt: datetime | None) -> datetime | None:
 
 
 def poll_once(api_key: str, max_new: int | None = None) -> int:
-    """Walks the paginated NDR feed and starts a conversation for each new NDR."""
+    """Walks the NDR feed (newest first) and starts a conversation for each new NDR.
+
+    Stops at the first page with nothing new, and skips NDRs older than POLL_MAX_AGE_H, so a cycle
+    costs one or two requests instead of re-walking all 40 pages against the 30/min limit."""
     tenant = tenant_of(api_key)
     remember_key(api_key)
     client = client_for(api_key)
     started = 0
     limit = max_new or settings.poll_max_new_per_cycle
-    for ndr in client.iter_ndrs("open"):
-        with session_scope() as s:
-            if s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
+    cutoff = utcnow() - timedelta(hours=settings.poll_max_age_h)
+    page: int | None = 1
+    while page:
+        data = client.list_ndrs("open", page, 50)
+        fresh_on_page = 0
+        for ndr in data.get("data", []):
+            at = _parse_ts(ndr.get("attempted_at"))
+            if at and at < cutoff:
                 continue
-            s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))
-        start_conversation(ndr, api_key, source="poller")
-        started += 1
-        if started >= limit:
+            with session_scope() as s:
+                if s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
+                    continue
+                s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))
+            fresh_on_page += 1
+            start_conversation(ndr, api_key, source="poller")
+            started += 1
+            if started >= limit:
+                return started
+        if not fresh_on_page:
             break
+        page = data.get("next_page")
     return started
+
+
+def _parse_ts(v) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
 
 
 def ingest_webhook(api_key: str, payload: dict) -> bool:

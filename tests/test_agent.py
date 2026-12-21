@@ -303,3 +303,82 @@ def test_clear_hinglish_still_switches():
     c = Convo()
     c.say("kal shaam ko bhej do bhaiya")
     assert c.state["lang"] == "hinglish"
+
+
+def test_wrong_number_never_returns_the_parcel():
+    c = Convo()
+    r = c.say("wrong number, I don't know any Asha")
+    assert not c.writes and c.state["stage"] == "closed" and "won't send" in r[0]
+
+
+def test_dispute_books_reattempt_not_return():
+    c = Convo(reason="CUSTOMER_REFUSED")
+    c.say("I never refused, nobody even rang the bell")
+    c.say("tomorrow evening")
+    c.say("yes")
+    assert c.writes == ["reattempt"]
+
+
+def test_scam_question_is_answered_not_closed():
+    c = Convo()
+    r = c.say("who is this? is this a scam?")
+    assert c.state["stage"] != "closed" and "OTP" in r[0]
+
+
+def test_please_stop_opts_out():
+    c = Convo()
+    c.say("please stop")
+    assert c.writes == ["opt-out"] and c.say("hello") == []
+
+
+def test_pincode_from_another_city_is_not_accepted():
+    c = Convo(reason="ADDRESS_ISSUE")
+    r = c.say("Flat 3, Hill Road, 400050")                 # a Mumbai pincode for a Pune shipment
+    assert "Maharashtra" not in r[0] or "Pune" in r[0]
+    c2 = Convo(reason="ADDRESS_ISSUE")
+    c2.ndr["address"]["pincode"] = "500001"; c2.ndr["address"]["city"] = "Hyderabad"
+    r = c2.say("Flat 3, Hill Road, 400050")
+    assert "Hyderabad" in r[0] and not c2.writes
+
+
+def test_yes_is_not_saved_as_landmark():
+    c = Convo(reason="ADDRESS_ISSUE")
+    c.say("Flat 12, Lake Road, 411001")
+    r = c.say("yes")
+    assert "landmark" in r[0].lower() and not c.state["draft"].get("landmark")
+
+
+def test_pincode_check_failure_fails_closed():
+    c = Convo(reason="ADDRESS_ISSUE")
+    c.ctx.check_pincode = lambda pin: (_ for _ in ()).throw(RuntimeError("down"))
+    r = c.say("Flat 12, Lake Road, near SBI, 411001")
+    assert "couldn't verify" in r[0] and not c.state["draft"].get("pincode")
+
+
+def test_tms_rejection_reason_is_honest():
+    from app.tms.client import TMSValidationError
+    c = Convo()
+    c.say("tomorrow evening")
+    def reject(action, payload):
+        raise TMSValidationError("Shipment is locked", status=409, code="LOCKED")
+    c.ctx.write = reject
+    r = c.say("yes")
+    assert "has passed" not in r[0] and "locked" in r[0].lower() and c.state["stage"] == "handoff"
+
+
+def test_cod_only_brand_never_offers_prepaid():
+    from app.brands import load_brands
+    from app.config import settings
+    b = load_brands(settings.brands_file).get("Demo COD-only")
+    c = Convo(reason="COD_NOT_READY", brand=b)
+    r = c.say("can I pay by UPI?")
+    assert not c.writes and "link" not in " ".join(r).lower()
+
+
+def test_coming_back_after_abuse_close_reopens_status():
+    c = Convo()
+    c.say("you idiots")
+    assert c.state["stage"] == "closed"
+    e = Engine(c.ndr, c.state, c.brand, c.ctx)
+    r = e.handle("ok sorry, deliver tomorrow evening")
+    assert e.r.status == "in_progress" and "evening" in r.replies[0]

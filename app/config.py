@@ -26,7 +26,8 @@ class Settings:
 
     # Feature flags
     eval_hooks_enabled: bool = field(default_factory=lambda: _bool("EVAL_HOOKS_ENABLED", False))
-    poller_enabled: bool = field(default_factory=lambda: _bool("POLLER_ENABLED", False))
+    poller_enabled: bool = field(default_factory=lambda: _bool("POLLER_ENABLED", bool(os.getenv("TMS_API_KEY"))))
+    poll_max_age_h: int = field(default_factory=lambda: int(os.getenv("POLL_MAX_AGE_H", "48")))
     poll_interval_s: int = field(default_factory=lambda: int(os.getenv("POLL_INTERVAL_S", "120")))
     poll_max_new_per_cycle: int = field(default_factory=lambda: int(os.getenv("POLL_MAX_NEW_PER_CYCLE", "50")))
     scheduler_enabled: bool = field(default_factory=lambda: _bool("SCHEDULER_ENABLED", True))
@@ -43,7 +44,7 @@ class Settings:
     llm_inr_per_m_input: float = field(default_factory=lambda: float(os.getenv("LLM_INR_PER_M_INPUT", "0")))
     llm_inr_per_m_output: float = field(default_factory=lambda: float(os.getenv("LLM_INR_PER_M_OUTPUT", "0")))
     # INR per outbound message (WhatsApp template cost etc.), for cost-per-rescue
-    inr_per_message: float = field(default_factory=lambda: float(os.getenv("INR_PER_MESSAGE", "0")))
+    inr_per_message: float = field(default_factory=lambda: float(os.getenv("INR_PER_MESSAGE", "0.115")))
 
     # Ops console
     ops_token: str = field(default_factory=lambda: os.getenv("OPS_TOKEN", ""))

@@ -45,6 +45,9 @@
   .actions { display:flex; gap:8px; margin:10px 0; flex-wrap:wrap; }
   textarea { width:100%; min-height:56px; padding:8px; border:1px solid var(--line); border-radius:6px; }
   .empty { color:var(--muted); padding:30px; text-align:center; }
+  details.outcome { margin-top:8px; border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:#fafbfc; }
+  details.outcome summary { cursor:pointer; font-size:13px; font-weight:600; }
+  details.outcome input, details.outcome select { padding:5px 6px; border:1px solid var(--line); border-radius:6px; }
   .hint { color:var(--muted); font-size:11.5px; margin-left:8px; }
   @media (max-width: 900px) { main { grid-template-columns:1fr; height:auto; } .cols { flex-direction:column; } .split { display:none; } .cols > .chatcol { flex-basis:auto; } }
 </style>
@@ -90,10 +93,11 @@ function pct(x) { return (x*100).toFixed(1) + '%'; }
 function dur(s) { if (s == null) return '–'; if (s < 60) return Math.round(s)+'s'; if (s < 3600) return Math.round(s/60)+'m'; return (s/3600).toFixed(1)+'h'; }
 async function loadMetrics() {
   const m = await api('/api/ops/metrics');
-  const tiles = [['NDRs', m.ndrs], ['Contacted', m.contacted], ['Replied', m.replied], ['Resolved', m.resolved],
-    ['Rescued', m.rescued], ['Rescued %', pct(m.rescued_pct)], ['RTO confirmed', m.rto_confirmed],
-    ['Median time to resolve', dur(m.median_time_to_resolve_s)], ['Needs ops', m.needs_ops], ['Opted out', m.opted_out],
-    ['Cost / rescue', m.cost_per_rescued_inr == null ? '₹0' : '₹' + m.cost_per_rescued_inr]];
+  const tiles = [['NDRs', m.ndrs], ['Contacted', m.contacted], ['Reached in 30 min', m.contacted_within_30m_pct == null ? '–' : pct(m.contacted_within_30m_pct)],
+    ['First contact (median)', dur(m.median_time_to_first_contact_s)], ['Replied', m.replied], ['Rescued', m.rescued],
+    ['Rescued %', pct(m.rescued_pct)], ['Re-attempts booked', m.reattempts_booked], ['RTO rate', pct(m.rto_rate)],
+    ['Time to resolve (median)', dur(m.median_time_to_resolve_s)], ['Needs ops', m.needs_ops], ['Opted out', m.opted_out],
+    ['Cost / rescue', m.cost_per_rescued_inr == null ? '–' : '₹' + m.cost_per_rescued_inr]];
   const box = $('tiles'); box.replaceChildren();
   tiles.forEach(([l, v]) => { const t = el('div', {class:'tile'}); t.appendChild(el('div', {class:'v'}, String(v))); t.appendChild(el('div', {class:'l'}, l)); box.appendChild(t); });
 }
@@ -119,6 +123,42 @@ async function loadList() {
 let lastSig = null;
 const drafts = {};
 let replyBox = null;
+let actionBox = null;
+function getActionBox(c) {
+  // Persistent like the reply box, so a live refresh never wipes a half-filled form.
+  if (actionBox && actionBox.dataset.conv === c.id) return actionBox;
+  const box = el('details', {class:'outcome'}); box.dataset.conv = c.id;
+  box.appendChild(el('summary', {}, 'Write an outcome to the TMS'));
+  const row = el('div', {class:'actions'});
+  const sel = el('select', {'aria-label':'Outcome'});
+  [['reattempt','Book re-attempt'],['address','Update address'],['prepaid','Switch to prepaid'],['rto','Confirm return (RTO)']]
+    .forEach(([v,l]) => { const o = el('option', {value:v}, l); sel.appendChild(o); });
+  const date = el('input', {type:'date', 'aria-label':'Date'});
+  const slot = el('select', {'aria-label':'Slot'}); ['morning','afternoon','evening'].forEach(x => slot.appendChild(el('option', {value:x}, x)));
+  const line1 = el('input', {placeholder:'House / flat, street', size:'22', 'aria-label':'Address line 1'});
+  const lm = el('input', {placeholder:'Landmark', size:'12', 'aria-label':'Landmark'});
+  const pin = el('input', {placeholder:'Pincode', size:'7', 'aria-label':'Pincode'});
+  const reason = el('input', {placeholder:'Reason', size:'18', 'aria-label':'Reason'});
+  const go = el('button', {class:'primary'}, 'Write to TMS');
+  const msg = el('span', {class:'hint'});
+  const show = () => { const a = sel.value;
+    date.style.display = slot.style.display = a === 'reattempt' ? '' : 'none';
+    line1.style.display = lm.style.display = pin.style.display = a === 'address' ? '' : 'none';
+    reason.style.display = a === 'rto' ? '' : 'none'; };
+  sel.addEventListener('change', show); show();
+  go.addEventListener('click', async () => {
+    msg.textContent = 'Writing…';
+    try {
+      const r = await api(`/api/ops/conversations/${c.id}/action`, {method:'POST', body: JSON.stringify({agent: $('agent').value,
+        action: sel.value, date: date.value, slot: slot.value, line1: line1.value, landmark: lm.value, pincode: pin.value, reason: reason.value})});
+      msg.textContent = 'Done: status ' + r.status;
+    } catch (e) { msg.textContent = e.message; }
+    lastSig = null; await loadDetail(); await loadList(); await loadMetrics();
+  });
+  [sel, date, slot, line1, lm, pin, reason, go, msg].forEach(x => row.appendChild(x));
+  box.appendChild(row);
+  actionBox = box; return box;
+}
 const savedW = localStorage.getItem('opsChatW'); if (savedW) document.documentElement.style.setProperty('--chat-w', savedW);
 function makeSplitter(cols) {
   const h = el('div', {class:'split', title:'Drag to resize'});
@@ -173,6 +213,7 @@ async function loadDetail() {
   const mk = (label, cls, fn) => { const b = el('button', {class: cls}, label); b.addEventListener('click', async () => { try { await fn(); } catch (e) { alert(e.message); } lastSig = null; await loadDetail(); await loadList(); await loadMetrics(); }); acts.appendChild(b); };
   if (c.status !== 'human') mk('Take over', 'primary', () => api(`/api/ops/conversations/${c.id}/takeover`, {method:'POST', body: JSON.stringify({agent: $('agent').value})}));
   else mk('Hand back to agent', '', () => api(`/api/ops/conversations/${c.id}/release`, {method:'POST', body:'{}'}));
+  if (c.status === 'write_pending') mk('Retry TMS write', 'primary', () => api(`/api/ops/conversations/${c.id}/retry-write`, {method:'POST', body:'{}'}));
   mk('Mark resolved', '', () => api(`/api/ops/conversations/${c.id}/resolve`, {method:'POST', body: JSON.stringify({agent: $('agent').value, note:'resolved by desk'})}));
   // Demo only: in production the customer is on WhatsApp. This opens the page that stands in for their phone.
   const link = el('a', {href: '/chat/' + c.id, target: '_blank', rel: 'noopener', title: "Demo only: opens the customer's side (stands in for their WhatsApp)"}, "Customer's phone (demo) ↗");
@@ -184,6 +225,7 @@ async function loadDetail() {
   c.messages.forEach(m => { const d = el('div', {class:'m ' + m.sender}); d.appendChild(el('small', {}, m.sender + ' · ' + new Date(m.at).toLocaleTimeString())); d.appendChild(document.createTextNode(m.text)); chat.appendChild(d); });
   chatCol.appendChild(chat);
   if (c.status === 'human') chatCol.appendChild(getReplyBox(c));
+  if (!['resolved','opted_out'].includes(c.status)) chatCol.appendChild(getActionBox(c));
   const tlCol = el('div', {class:'tlcol'}); tlCol.appendChild(el('h3', {style:'font-size:13px;margin:0 0 6px'}, 'Shipment timeline'));
   const tl = el('div', {class:'tl'});
   c.timeline.forEach(e => { const d = el('div'); d.appendChild(el('b', {}, e.type)); d.appendChild(document.createTextNode(' ' + new Date(e.at).toLocaleString() + ' ')); d.appendChild(el('code', {}, JSON.stringify(e.detail))); tl.appendChild(d); });

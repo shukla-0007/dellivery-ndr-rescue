@@ -19,5 +19,9 @@ jobs:
         run: python -m eval.run_eval --chaos --min-accuracy 0.98 2>/dev/null
       - name: Eval - adversarial set (negations, corrections, typos, mixed script, STOP/abuse variants)
         run: python -m eval.run_eval --data eval/adversarial.jsonl --min-accuracy 0.95 2>/dev/null
-      - name: Eval - held-out set (never used for tuning)
+      - name: Eval - novel wording sets (written from scratch)
+        run: |
+          python -m eval.run_eval --data eval/novel.jsonl --min-accuracy 0.9 2>/dev/null
+          python -m eval.run_eval --data eval/novel2.jsonl --min-accuracy 0.9 2>/dev/null
+      - name: Eval - held-out set
         run: python -m eval.run_eval --data eval/holdout.jsonl --min-accuracy 0.85 2>/dev/null

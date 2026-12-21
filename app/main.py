@@ -32,7 +32,24 @@ async def lifespan(_app: FastAPI):
         orch.remember_key(settings.tms_api_key)
     if settings.scheduler_enabled or settings.poller_enabled:
         threading.Thread(target=_background_loop, daemon=True, name="background").start()
+    if settings.tms_api_key and settings.public_base_url:
+        threading.Thread(target=_register_webhook, daemon=True, name="webhook-register").start()
     yield
+
+
+def _webhook_secret() -> str:
+    import hashlib
+    return hashlib.sha256(f"webhook|{settings.tms_api_key}".encode()).hexdigest()[:24]
+
+
+def _register_webhook() -> None:
+    """Fast path for new NDRs; the poller still runs because the TMS drops webhook events."""
+    url = f"{settings.public_base_url.rstrip('/')}/api/webhooks/tms?token={_webhook_secret()}"
+    try:
+        orch.client_for(settings.tms_api_key).register_webhook(url)
+        log.info("registered TMS webhook")
+    except Exception as exc:  # noqa: BLE001
+        log.warning("webhook registration failed: %s", str(exc)[:120])
 
 
 app = FastAPI(title="Dellivery NDR Rescue", version="1.0", lifespan=lifespan)
@@ -44,6 +61,7 @@ def _background_loop() -> None:
         try:
             if settings.scheduler_enabled:
                 orch.reminder_tick()
+                orch.retry_tick()
             if settings.poller_enabled and settings.tms_api_key and time.time() - last_poll > settings.poll_interval_s:
                 last_poll = time.time()
                 n = orch.poll_once(settings.tms_api_key)
@@ -236,6 +254,23 @@ def ops_send(conv_id: str, body: AgentIn):
     return {"ok": True}
 
 
+@app.post("/api/ops/conversations/{conv_id}/action", dependencies=[Depends(ops_auth)])
+def ops_action(conv_id: str, body: dict):
+    try:
+        return orch.ops_action(conv_id, str(body.get("agent") or "ops"), body)
+    except KeyError:
+        raise HTTPException(404, "conversation not found")
+    except orch.OpsActionError as exc:
+        raise HTTPException(422, str(exc))
+    except TMSError as exc:
+        raise HTTPException(502, f"TMS error: {exc}")
+
+
+@app.post("/api/ops/conversations/{conv_id}/retry-write", dependencies=[Depends(ops_auth)])
+def ops_retry_write(conv_id: str):
+    return orch.retry_write(conv_id)
+
+
 @app.post("/api/ops/conversations/{conv_id}/resolve", dependencies=[Depends(ops_auth)])
 def ops_resolve(conv_id: str, body: AgentIn):
     orch.ops_resolve(conv_id, body.agent, body.note or "")
@@ -297,6 +332,8 @@ def ops_config():
 async def tms_webhook(request: Request):
     if not settings.tms_api_key:
         return JSONResponse({"ok": False, "error": "no key"}, status_code=400)
+    if request.query_params.get("token") != _webhook_secret():
+        return JSONResponse({"ok": False, "error": "bad token"}, status_code=403)
     payload = await request.json()
     ok = await __import__("anyio").to_thread.run_sync(orch.ingest_webhook, settings.tms_api_key, payload)
     return {"ok": ok}

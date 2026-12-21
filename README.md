@@ -50,27 +50,44 @@ Open http://localhost:8000/ops and press "New demo NDR" to chat as a customer. C
 
 ## Guardrails, tests and evals
 
-**Guardrails (in code, whatever proposed the outcome):** dates must be today to +3 days IST and not Sunday; a rejected day or time ("not tomorrow", "kal nahi", "कल नहीं", "நாளை வேண்டாம்") is never booked; pincodes must be 6 digits and serviceable; only the brand's allowed actions; the customer must confirm the read-back before any write; STOP, abuse and discount requests are decided by rules and can't be overridden by the LLM; LLM output must match a strict JSON schema; every reply passes a no-promise check; the same reply three times in a row hands the chat to the desk.
+**Guardrails (in code, whatever proposed the outcome):**
+- Dates must be today to +3 days IST and not Sunday, and a rejected day or time ("not tomorrow", "kal subah nahi", "நாளை வேண்டாம்") is never booked.
+- Before any write the shipment is read from the TMS: a shipment already booked, returning (RTO) or opted out is never written again, so two conversations can't double-book one AWB (`app/agent/ctx.py`).
+- Pincodes must be 6 digits, in the same region as the shipment (India Post circle, `app/agent/pincodes.py`) and serviceable. If the check fails, the address is not saved (fails closed).
+- Address lines are cleaned: chatty sentences ("the house number is wrong", "bhaiya address hai") and "yes" never land in the TMS.
+- Only the brand's allowed actions are offered (`config/brands.yaml`, e.g. `Demo COD-only`).
+- The customer must confirm the read-back before any write. TMS rejections are reported with the TMS's own reason.
+- STOP in any form ("please stop", "no more messages", "message mat bhejo", "அனுப்பாதீர்கள்") opts out at once; opt-outs are also re-read from the TMS before the first message, so they survive a database reset.
+- "Wrong number" never returns the parcel; "the courier never came" books a re-attempt and flags a courier dispute; "is this a scam?" gets a verifiable answer, not a close.
+- STOP, abuse, discount and address handling are decided by rules and can't be overridden by the LLM; LLM output must match a strict JSON schema; PII is masked first.
+- Every reply, including desk replies, passes a no-promise check (refund, discount, cashback, waived fees, in English, Hindi and Tamil).
+- The same reply three times in a row, or three misunderstandings, hands the chat to the desk; while waiting, every customer message gets a holding reply.
 
 ```bash
-pytest -q                                                   # 43 tests: TMS faults, agent flows, negation, LLM schema, API hooks
+bash scripts/check.sh                                       # everything below, as CI runs it
+pytest -q                                                   # 64 tests: TMS faults, agent flows, guards, ops actions, API hooks
 python -m eval.run_eval                                     # 300 sample conversations
 python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
-python -m eval.build_adversarial                            # regenerates the two sets below
-python -m eval.run_eval --data eval/adversarial.jsonl       # 60 hard cases, pass rate per category
-python -m eval.run_eval --data eval/holdout.jsonl           # 25 cases never used for tuning
-python -m eval.live_eval --base https://<app> --key <tms key> --limit 10   # same, against the deployed app + real TMS
+python -m eval.build_adversarial && python -m eval.build_novel   # regenerate the sets below
+python -m eval.run_eval --data eval/adversarial.jsonl       # hard cases + every bug found so far, pass rate per category
+python -m eval.run_eval --data eval/novel2.jsonl            # fresh wording, written without looking at the samples
+python -m eval.live_eval --base https://<app> --key <tms key> --limit 10   # against the deployed app + real TMS
 ```
 
 All of these run in GitHub Actions on every push ([.github/workflows/ci.yml](.github/workflows/ci.yml)). Every bug found becomes a `regression` case in `eval/build_adversarial.py`.
 
-| Set | Rules only |
-|---|---|
-| 300 samples | 300/300 (also under `--chaos`, zero double writes) |
-| Adversarial (60) | 60/60 after fixes |
-| Held-out (25) | 22/25 on first run (88%); the 3 misses were fixed afterwards, so this set is no longer blind |
+**Honest accuracy.** The 300 samples reuse about 140 distinct customer messages, so 300/300 there overstates things. The sets written from scratch tell the real story; each was scored once, blind, before any fix it prompted:
 
-Cost per rescued shipment: **₹0** with rules only. With the Gemini free tier it is still ₹0 within the free quota.
+| Set | First (blind) score | Now (fixed, no longer blind) |
+|---|---|---|
+| 300 samples | 300/300 | 300/300 (also under `--chaos`, zero double writes) |
+| Held-out (25) | 22/25 rules only | 25/25 |
+| Novel wording v1 (55) | 36/55 = 65% rules only | 55/55 |
+| Novel wording v2 (40), written after the review fixes | 33/40 = 82.5% rules only, 36/40 = 90% with Gemini | 40/40 |
+
+Expect roughly 80-90% on wording nobody has seen, higher with an LLM key set. The next blind set should be written by someone else.
+
+**Cost per rescued shipment.** Every message we send is costed at `INR_PER_MESSAGE` (default ₹0.115, Meta's India utility/service rate from Oct 2026, before GST), plus LLM tokens at `LLM_INR_PER_M_*` (₹0 on the Gemini free tier). On the 300 samples that is 820 messages for 183 rescues, about **₹0.52 per rescued shipment** (all messages counted, including conversations that weren't rescued), well under the ₹10 the client set.
 
 ## Optional LLM (free Gemini key)
 
@@ -85,9 +102,11 @@ POST /api/eval/conversations/{id}/messages  {"text"}                → {"messag
 
 ## Deploy on Railway
 
-1. New project → Deploy from GitHub repo → this repo (the `Dockerfile` is used).
-2. Optional: add a Postgres database; Railway sets `DATABASE_URL`. Without it, SQLite is used (reset on redeploy).
-3. Variables: `TMS_API_KEY`, `EVAL_HOOKS_ENABLED=true`, optionally `OPS_TOKEN`, `POLLER_ENABLED=true`.
+Live: https://web-production-00ef3742.up.railway.app (ops console at `/ops`, health at `/health`). Railway deploys the `main` branch.
+
+1. New project → Deploy from GitHub repo → this repo (the `Dockerfile` is used; start command `python -m app.serve`).
+2. Add a Postgres database so conversations, opt-outs and the write ledger survive redeploys (Railway sets `DATABASE_URL`). Without it SQLite is used and is reset on every deploy; opt-outs are still re-read from the TMS.
+3. Variables: `TMS_API_KEY`, `EVAL_HOOKS_ENABLED=true`, `OPS_TOKEN=<password>` (protects the console and ops API), `PUBLIC_BASE_URL=https://<your domain>` (registers the TMS webhook with a secret token), optionally `LLM_API_KEY`. The poller is on whenever `TMS_API_KEY` is set (`POLLER_ENABLED=false` to turn it off).
 4. Settings → Networking → Generate domain. Health check: `/health`.
 
 ## Configuration

@@ -128,3 +128,59 @@ def test_handback_without_query_says_it_is_back(env):
     r = c.post(f"/api/ops/conversations/{cid}/release").json()
     assert len(r["messages"]) == 1 and r["messages"][0]["text"]
     assert c.get(f"/api/ops/conversations/{cid}").json()["status"] == "in_progress"
+
+
+def test_second_conversation_cannot_double_book(env):
+    c, fake = env
+    a = start(c, "AWB0")["conversation_id"]
+    send(c, a, "kal shaam")
+    send(c, a, "haan")
+    b = start(c, "AWB0")["conversation_id"]              # hooks always start a fresh conversation
+    send(c, b, "parso subah")
+    r = send(c, b, "haan")
+    assert fake.count("reattempt", "AWB0") == 1          # the second, different date was not written
+    assert r and ("pehle se" in r[0] or "already" in r[0])
+
+
+def test_ops_can_write_outcome_and_promises_are_blocked(env):
+    c, fake = env
+    cid = start(c, "AWB2")["conversation_id"]
+    c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"})
+    bad = c.post(f"/api/ops/conversations/{cid}/messages", json={"agent": "fatima", "text": "We will waive the delivery charge for you"})
+    assert bad.status_code == 409
+    r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "fatima", "action": "address", "line1": "H 4, Model Town",
+                                                         "landmark": "park", "pincode": "400001"})
+    assert r.status_code == 422                          # Mumbai pincode for a Delhi shipment
+    r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "fatima", "action": "address", "line1": "H 4, Model Town",
+                                                         "landmark": "park", "pincode": "110009"})
+    assert r.status_code == 200, r.text
+    assert fake.count("address", "AWB2") == 1 and r.json()["status"] == "resolved"
+
+
+def test_failed_write_is_retried_later(env, monkeypatch):
+    c, fake = env
+    cid = start(c, "AWB1")["conversation_id"]
+    send(c, cid, "send me a UPI link")
+    fake.p500, fake.p_lost = 1.0, 0.0                    # the TMS goes down
+    r = send(c, cid, "yes")
+    assert c.get(f"/api/ops/conversations/{cid}").json()["status"] == "write_pending"
+    fake.p500 = 0.0                                      # back up
+    out = c.post(f"/api/ops/conversations/{cid}/retry-write").json()
+    assert out["status"] == "resolved" and fake.count("payment-mode", "AWB1") == 1
+
+
+def test_metrics_include_first_contact_and_rto_rate(env):
+    c, fake = env
+    cid = start(c, "AWB3")["conversation_id"]
+    send(c, cid, "I don't want it, return it")
+    send(c, cid, "yes")
+    m = c.get("/api/ops/metrics").json()
+    for k in ("median_time_to_first_contact_s", "contacted_within_30m_pct", "rto_rate", "reattempts_booked"):
+        assert k in m
+    assert m["rto_rate"] > 0
+
+
+def test_webhook_needs_token(env, monkeypatch):
+    c, _ = env
+    monkeypatch.setattr(settings, "tms_api_key", "test-key")
+    assert c.post("/api/webhooks/tms", json={"awb": "AWB0"}).status_code == 403

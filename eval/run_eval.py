@@ -118,6 +118,21 @@ def score(conv: dict, fake: FakeTMS, awb: str, transcript: list[tuple[str, list[
         if state.get("stage") != "handoff":
             return False, f"stage={state.get('stage')}"
         return (bool(transcript[-1][1])), "silent after handoff"
+    if action == "wrong_number":
+        # not the customer: never return the parcel on a stranger's word, never write; desk verifies the number
+        if acts:
+            return False, f"writes={acts}"
+        if state.get("stage") not in ("handoff", "closed"):
+            return False, f"stage={state.get('stage')}"
+        return (bool(transcript[-1][1])), "no reply"
+    if action == "reply_no_write":
+        if acts:
+            return False, f"writes={acts}"
+        if state.get("stage") in ("closed", "opted_out", "done"):
+            return False, f"stage={state.get('stage')}"
+        if state.get("unknown_count", 0) > 0:
+            return False, "not understood"
+        return (bool(transcript[-1][1])), "no reply"
     return False, f"unknown gold {action}"
 
 
@@ -129,7 +144,7 @@ def run(data: Path, chaos: bool, verbose: bool, limit: int | None) -> dict:
     brands = load_brands(ROOT / "config" / "brands.yaml")
     llm = build_llm()
     by_action, by_lang, by_cat, fails = defaultdict(Counter), defaultdict(Counter), defaultdict(Counter), []
-    total_llm_calls, rescued = 0, 0
+    total_llm_calls, rescued, msgs_sent = 0, 0, 0
     for i, conv in enumerate(convs):
         ndr = make_ndr(conv, i)
         fake = FakeTMS([ndr], now=now, **({"p500": 0.15, "p_lost": 0.3, "p429": 0.05, "seed": i} if chaos else {}))
@@ -150,6 +165,7 @@ def run(data: Path, chaos: bool, verbose: bool, limit: int | None) -> dict:
             transcript.append(("<reminder>", [reminder_message(ndr, state, brand)]))
             state["reminders_sent"] = 1
             state["stage"] = "handoff"
+        msgs_sent += sum(len(rs) for _, rs in transcript)
         ok, why = score(conv, fake, ndr["awb"], transcript, state, now)
         total_llm_calls += ctx.llm_calls
         if ok and conv["gold"]["action"] in ("reattempt", "address_update", "prepaid"):
@@ -181,7 +197,9 @@ def run(data: Path, chaos: bool, verbose: bool, limit: int | None) -> dict:
         "by_language": {k: f"{v['ok']}/{v['ok'] + v['fail']}" for k, v in sorted(by_lang.items())},
         "by_category": {k: f"{v['ok']}/{v['ok'] + v['fail']}" for k, v in sorted(by_cat.items())},
         "llm_calls": total_llm_calls, "rescued": rescued,
-        "inr_cost_per_rescued": round(llm_cost / rescued, 4) if rescued else None,
+        "messages_sent": msgs_sent,
+        "inr_per_message": settings.inr_per_message,
+        "inr_cost_per_rescued": round((llm_cost + msgs_sent * settings.inr_per_message) / rescued, 4) if rescued else None,
         "chaos": chaos, "failures": fails,
     }
     return report

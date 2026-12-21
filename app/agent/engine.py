@@ -12,12 +12,15 @@ easy to replay the 300 sample conversations offline.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, Callable, Protocol
 
 from ..safety import makes_false_promise
 from ..tms.client import TMSUnavailable, TMSValidationError
+from .ctx import AlreadyActioned
+from .pincodes import region as pin_region, same_region
 from . import dates as D
 from .nlu import NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand
 from .templates import human_date, human_slot, t
@@ -110,6 +113,7 @@ def _fmt_vars(ndr: dict, brand: BrandConfig, lang: str) -> dict:
         "ops": brand.ops_contact,
         "address": f"{addr.get('line1', '')}, {addr.get('city', '')}".strip(", "),
         "city": addr.get("city", ""),
+        "awb4": str(ndr.get("awb") or "")[-4:],
     }
 
 
@@ -195,6 +199,7 @@ class Engine:
         s = self.s
         if s["stage"] == "opted_out":
             return self.r  # never message an opted-out customer again
+        self.prev_asked = s.pop("asked", None)   # what our last message asked, if anything
         self._update_language(text)
         u = understand(text, self.lang)
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
@@ -261,8 +266,12 @@ class Engine:
                                             "dont_want", "want_it"))
         if u.has("abuse") and not actionable:
             return self._close_abuse()
+        if u.has("wrong_number") and not any(u.has(i) for i in ("schedule", "address", "prepaid")):
+            return self._wrong_number()
         if s["stage"] == "closed" and not actionable:
             return self.r
+        if s["stage"] == "closed" and actionable:
+            self.set_stage("collect", "in_progress")   # the customer came back with something we can do
         if s["stage"] == "done":
             return self._after_done(u)
         if u.has("human"):
@@ -293,6 +302,13 @@ class Engine:
         self.s["outcome"] = {"action": "opt_out"}
         self.set_stage("opted_out", "opted_out")
         self.say("optout_done")
+        return self.r
+
+    def _wrong_number(self) -> TurnResult:
+        """Not our customer. Never return the parcel on a stranger's word: stop, and let the desk verify."""
+        self.say("wrong_number")
+        self.r.events.append(("WRONG_NUMBER", {}))
+        self.set_stage("closed", "needs_ops")
         return self.r
 
     def _close_abuse(self) -> TurnResult:
@@ -386,6 +402,13 @@ class Engine:
         if s["stage"] == "open":
             self.set_stage("collect", "in_progress")
 
+        if u.has("dispute"):
+            self.r.events.append(("COURIER_DISPUTE", {"reason_code": self.ndr.get("reason_code")}))
+            s["focus"] = "reattempt"
+            if not (u.has("schedule") or u.has("reject_time")):
+                self.say("dispute", question=t("q_schedule", self.lang))
+                return self.r
+            return self._reattempt_flow(u)
         # Merge partial details first so a later "Sorry, 411021" completes the address.
         if u.has("not_ordered") and not u.has("want_it"):
             return self._propose_rto(not_ordered=True)
@@ -405,10 +428,22 @@ class Engine:
             return self._reattempt_flow(u)
         if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic"):
             # e.g. answer to "any landmark?" without address keywords
+            if u.has("yes") and len(text.split()) <= 3 and not s["draft"].get("landmark"):
+                self.say("ask_landmark_text")      # "yes" is an answer, not a landmark
+                return self.r
             return self._address_flow(AddressParse(landmark=self._as_landmark(text)), text)
         if u.has("no_cash"):
             s["focus"] = "cod"
             self.say("no_cash_offer")
+            return self.r
+        if u.has("trust"):
+            self.say("trust", question=self.question())
+            return self.r
+        if u.has("pickup"):
+            self.say("pickup", question=self.question())
+            return self.r
+        if u.has("item_info"):
+            self.say("item_info", question=self.question())
             return self.r
         if u.has("offtopic"):
             self.say("redirect", question=self.question())
@@ -435,6 +470,10 @@ class Engine:
 
     def _on_bare_yes(self) -> TurnResult:
         focus = self.s["focus"]
+        d = self.s["draft"]
+        if getattr(self, "prev_asked", None) == "slot" and d.get("date") and not d.get("slot"):
+            d["slot"] = "any"                       # "ok"/"any is fine" to "which time?": offer the earliest
+            return self._reattempt_flow(Understanding(intents=["want_it"]))
         if focus == "address":
             self.say("ask_address")
         elif focus == "cod" and self.allowed("prepaid"):
@@ -501,6 +540,8 @@ class Engine:
                 draft["date"] = d.isoformat()
         if u.slot:
             draft["slot"] = u.slot
+        if draft.get("slot") == "any" and draft.get("date"):
+            draft["slot"] = self._earliest_slot(date.fromisoformat(draft["date"]), now)
         if draft.get("date"):
             d = date.fromisoformat(draft["date"])
             ok, problem, suggestion = D.check_date(d, now)
@@ -534,12 +575,23 @@ class Engine:
                 self.say("ask_slot_other", date=d_h, options=", ".join(opts))
             else:
                 self.say("ask_slot", date=d_h)
+            s["asked"] = "slot"
             return self.r
         s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
         self.set_stage("confirm")
         self.say("confirm_reattempt", date=human_date(date.fromisoformat(draft["date"]), self.lang),
                  slot=human_slot(draft["slot"], self.lang))
         return self.r
+
+    def _earliest_slot(self, d: date, now: datetime) -> str:
+        excluded = self.s.get("excluded_slots", [])
+        ok = [x for x in D.SLOTS if x not in excluded] or list(D.SLOTS)
+        if d == D.today_ist(now):
+            hour = now.astimezone(D.IST).hour
+            starts = {"morning": 9, "afternoon": 12, "evening": 16}
+            later = [x for x in ok if starts.get(x, 0) > hour]
+            ok = later or ok[-1:]
+        return ok[0]
 
     # -- address ----------------------------------------------------------------------
     def _address_in_progress(self) -> bool:
@@ -575,11 +627,21 @@ class Engine:
             self.say("pincode_invalid", pin=a.bad_pincode)
             return self.r
         if a.pincode:
+            orig_pin = str((self.ndr.get("address") or {}).get("pincode") or "")
+            if not same_region(a.pincode, orig_pin):
+                d.pop("pincode", None)
+                self.r.events.append(("PINCODE_REJECTED", {"reason": "other region"}))
+                self.say("pincode_wrong_region", pin=a.pincode, region=pin_region(a.pincode),
+                         city=(self.ndr.get("address") or {}).get("city", ""))
+                return self.r
             try:
                 res = self.ctx.check_pincode(a.pincode)
             except Exception as exc:
+                # fail closed: never write an address whose pincode we could not check
                 self.r.events.append(("PINCODE_CHECK_FAILED", {"error": str(exc)[:200]}))
-                res = {"valid": True, "serviceable": True, "_unchecked": True}
+                d.pop("pincode", None)
+                self.say("pincode_check_failed", pin=a.pincode)
+                return self.r
             if not res.get("valid", False):
                 s["rejected_pincodes"].append(a.pincode)
                 d.pop("pincode", None)
@@ -613,6 +675,57 @@ class Engine:
         return self.r
 
     # -- write-back -------------------------------------------------------------------
+    def _already_actioned(self, exc: AlreadyActioned, pending: dict) -> TurnResult:
+        self.r.events.append(("WRITE_SKIPPED_ALREADY_ACTIONED", {"action": pending.get("action"), "found": exc.kind,
+                                                                  **exc.detail}))
+        self.s["pending"] = None
+        if exc.kind == "opted_out":
+            self.s["outcome"] = {"action": "opt_out", "existing": True}
+            self.set_stage("opted_out", "opted_out")
+            return self.r                      # opted out earlier: say nothing at all
+        if exc.kind == "rto":
+            self.s["outcome"] = {"action": "rto", "existing": True}
+            self.set_stage("done", "resolved")
+            self.say("already_returning")
+            return self.r
+        nd = exc.detail
+        summary = f"{human_date(date.fromisoformat(nd['date']), self.lang)}, {human_slot(nd['slot'], self.lang)}" \
+            if nd.get("date") and nd.get("slot") else "another time"
+        self.s["outcome"] = {"action": "reattempt", "date": nd.get("date"), "slot": nd.get("slot"), "existing": True}
+        self.set_stage("done", "resolved")
+        self.say("already_booked", summary=summary)
+        return self.r
+
+    def _rejected(self, exc: TMSValidationError, pending: dict) -> TurnResult:
+        """Tell the customer the real reason the TMS gave, never a made-up one."""
+        action = pending.get("action")
+        code = (exc.code or "").upper()
+        self.r.events.append(("TMS_WRITE_REJECTED", {"action": action, "code": exc.code, "error": str(exc)[:200]}))
+        self.s["pending"] = None
+        self.set_stage("collect")
+        now = self.ctx.now()
+        if code == "OPTED_OUT":
+            self.s["outcome"] = {"action": "opt_out", "existing": True}
+            self.set_stage("opted_out", "opted_out")
+            return self.r
+        if action == "reattempt" and code in ("BAD_DATE", "INVALID_DATE", "DATE_OUT_OF_RANGE"):
+            self.s["draft"].pop("date", None)
+            d = date.fromisoformat(pending["date"])
+            if d < D.today_ist(now):
+                self.say("date_past", options=_date_options(now, self.lang))
+            else:
+                self.say("date_not_allowed", date=human_date(d, self.lang), options=_date_options(now, self.lang))
+            return self.r
+        if action == "address_update" and code in ("BAD_PINCODE", "UNSERVICEABLE", "PINCODE_NOT_SERVICEABLE"):
+            self.s["draft"].pop("pincode", None)
+            self.s.setdefault("rejected_pincodes", []).append(pending.get("pincode"))
+            self.say("pincode_unserviceable" if "SERVICE" in code else "pincode_invalid", pin=pending.get("pincode"))
+            return self.r
+        why = re.sub(r"[^\w\s.,:-]", "", str(getattr(exc, "message", None) or exc))[:80] or code or "rejected"
+        self.say("tms_rejected", why=why)
+        self.set_stage("handoff", "needs_ops")
+        return self.r
+
     def _execute(self, pending: dict) -> TurnResult:
         action = pending.get("action")
         try:
@@ -627,21 +740,10 @@ class Engine:
                 res = self.ctx.write("rto", {"reason": pending.get("reason", "Customer refused")})
             else:
                 return self._collect(Understanding(intents=["unknown"]), "")
+        except AlreadyActioned as exc:
+            return self._already_actioned(exc, pending)
         except TMSValidationError as exc:
-            self.r.events.append(("TMS_WRITE_REJECTED", {"action": action, "code": exc.code, "error": str(exc)}))
-            self.s["pending"] = None
-            self.set_stage("collect")
-            if action == "reattempt":
-                self.s["draft"].pop("date", None)
-                now = self.ctx.now()
-                self.say("date_past", options=_date_options(now, self.lang))
-            elif action == "address_update":
-                self.s["draft"].pop("pincode", None)
-                self.say("pincode_invalid", pin=pending.get("pincode"))
-            else:
-                self.say("handoff_stuck")
-                self.set_stage("handoff", "needs_ops")
-            return self.r
+            return self._rejected(exc, pending)
         except (TMSUnavailable, Exception) as exc:  # noqa: BLE001
             self.r.events.append(("TMS_WRITE_FAILED", {"action": action, "error": str(exc)[:200]}))
             self.s["outcome"] = {**pending, "write": "pending"}

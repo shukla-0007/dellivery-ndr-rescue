@@ -26,6 +26,10 @@ HINGLISH_WORDS = {
     "acha", "bilkul", "ji", "yaar", "paisa", "paise", "nakad", "sakta", "sakti", "hoga", "wala",
     "waala", "kiya", "kiye", "baar", "bekaar", "pagal", "dimaag", "khao", "ab", "le", "jaiye",
 }
+TA_ROMAN_WORDS = {"naalai", "nalai", "naalaiku", "nalaiku", "kaalai", "kalaila", "maalai", "malai", "madhiyam",
+                  "mathiyam", "vaanga", "vanga", "anuppunga", "venam", "vendam", "vendaam", "aama", "aamaa", "aamam",
+                  "sari", "seri", "illa", "illai", "inniki", "innaiku", "indru", "enakku", "unga", "panunga",
+                  "pannunga", "veetla", "veettula", "kudunga", "irukken", "irukkaen", "maruthinam", "nandri"}
 EN_WORDS = {"the", "is", "it", "i", "please", "deliver", "tomorrow", "yes", "no", "want", "my", "address",
             "come", "can", "you", "will", "pay", "online", "correct", "wrong", "and", "not", "this", "of",
             "am", "was", "in", "at", "me", "send", "what", "today", "morning", "evening", "afternoon"}
@@ -42,6 +46,9 @@ def detect_language(text: str, fallback: str = "en") -> str:
     words = re.findall(r"[a-z]+", text.lower())
     if not words:
         return fallback
+    tam = sum(1 for w in words if w in TA_ROMAN_WORDS)
+    if tam >= 2 or (tam >= 1 and fallback == "ta"):
+        return "ta"
     hing = sum(1 for w in words if w in HINGLISH_WORDS)
     eng = sum(1 for w in words if w in EN_WORDS)
     if hing == 0 and eng == 0:
@@ -65,6 +72,9 @@ def roman_language_switch(text: str, current: str) -> str | None:
         return "hinglish"
     if current == "hinglish" and eng >= 2 and eng > hing and hing == 0:
         return "en"
+    tam = sum(1 for w in words if w in TA_ROMAN_WORDS)
+    if tam >= 2 or (current == "ta" and tam >= 1):
+        return "ta"
     if current in ("hi", "ta") and (hing or eng):
         return "hinglish" if hing > eng else ("en" if eng > hing else None)
     return None
@@ -85,6 +95,12 @@ def _has(text: str, patterns: list[str]) -> bool:
 STOP_EXACT = {"stop", "stop.", "stop!", "unsubscribe", "opt out", "optout", "opt-out", "band karo", "बंद करो",
               "रुको", "stop all", "end", "cancel messages", "நிறுத்து", "நிறுத்துங்கள்", "ஸ்டாப்", "स्टॉप"}
 STOP_PATTERNS = [
+    r"^\W*(?:please|pls|plz|kindly|just|ok|okay|bas|bhai)?\W*stop\W*(?:it|now|this|that|pls|please|plz|already|bhai|yaar)?\W*(?:please|pls|plz|now)?\W*$",
+    r"^\W*stop\s+(?:it|this|all this|these|everything)\b", r"\bno more (?:messages|msgs|texts|whatsapp|sms)\b",
+    r"\bleave me alone\b", r"\bstop (?:bothering|disturbing|pinging|following up)", r"\bdon'?t (?:message|text|contact|ping) me\b",
+    r"\b(?:message|msg|messages)\s+(?:karna|bhejna)\s+band", r"\bband karo (?:message|msg)",
+    r"संदेश\s*न\s*भेज", r"मैसेज\s*न\s*भेज", r"मैसेज\s*मत\s*कर", r"संदेश\s*भेजना\s*बंद", r"मत\s*भेजो",
+    r"அனுப்பாதீர்கள்", r"அனுப்ப\s*வேண்டாம்", r"மெசேஜ்\s*பண்ணாதீங்க", r"தொந்தரவு\s*செய்யாதீர்கள்",
     r"\bstop\s+(?:messag|texting|sending|send|bhejna|bhejo|msg|contact|calling|whatsapp|spamming)",
     r"\b(?:don'?t|do not|never)\s+(?:message|text|contact|whatsapp|msg)\s+me",
     r"\bunsubscribe\b", r"\bopt[\s-]?out\b",
@@ -96,8 +112,8 @@ STOP_PATTERNS = [
 
 ABUSE_PATTERNS = [
     r"\bidiot", r"\bstupid", r"\buseless", r"\bgo to hell", r"\bworst\b", r"\bnonsense", r"\bbloody",
-    r"\bf+u+c+k", r"\bshit", r"\bbastard", r"\bdamn\b", r"\bscam", r"\bfraud", r"\bcheat", r"\bdumb",
-    r"\bshut up", r"\brubbish", r"\bpathetic", r"\bmoron", r"\bjerk", r"\bbullshit", r"\bharass",
+    r"\bf+u+c+k", r"\bshit", r"\bbastard", r"\bdamn\b", r"\bdumb",
+    r"\bshut up", r"\bjoke of a\b", r"\bclowns?\b", r"\bbloody (?:fools|idiots)", r"\brubbish", r"\bpathetic", r"\bmoron", r"\bjerk", r"\bbullshit", r"\bharass",
     r"\bpagal", r"\bbekaar\b", r"\bbekar\b", r"\bdimaag mat", r"\bdimag mat", r"\bbakwas", r"\bchup\b",
     r"\bkamine", r"\bkamina", r"\bsaala", r"\bsala\b", r"\bharami", r"\bgadha", r"\bullu\b", r"\bnalayak",
     r"\bbewakoof\s+(?:ho|hai|log)", r"\bchutiy", r"\bbhosd", r"\bmadarch", r"\bbehench", r"\bbc\b", r"\bmc\b",
@@ -107,6 +123,8 @@ ABUSE_PATTERNS = [
 ]
 
 DISCOUNT_PATTERNS = [
+    r"\bwaive", r"\bwaiver", r"\bno (?:delivery|shipping) (?:charge|fee)", r"\b(?:delivery|shipping) (?:charge|fee)s?\b.*\b(?:free|remove|waive|skip)",
+    r"\bcompensat", r"\bfree (?:of cost|gift)", r"\bthoda kam\b", r"\bkam kar do\b", r"\bdiscount de", r"\boffer (?:do|de)\b",
     r"\bdiscount", r"\brefund", r"\bcashback", r"\bcoupon", r"\bvoucher", r"\bfree delivery", r"\bfree shipping",
     r"\bfree\b.*\b(?:gift|item)", r"\d+\s*%\s*(?:off)?", r"\bcheaper\b", r"\bkam\s+(?:karo|kar do|daam|price|paise)",
     r"\bpaise\s+wapas", r"\bpaisa\s+wapas", r"\bless price", r"\breduce (?:the )?price", r"\bprice kam",
@@ -123,47 +141,81 @@ PREPAID_PATTERNS = [
     r"ஆன்லைன", r"யுபிஐ", r"செலுத்த", r"லிங்க்", r"இணைப்பு",
 ]
 NO_CASH_PATTERNS = [
+    r"\bdon'?t (?:have|keep) (?:any |enough |the )?(?:cash|money)", r"\bdo not (?:have|keep) (?:any |enough )?(?:cash|money)",
+    r"\bshort (?:of|on) cash\b", r"\bno money\b", r"\bcash (?:is )?(?:not|isn'?t) (?:ready|available)", r"\bcash nahi rehta",
+    r"\bpaise nahi hai", r"\bcash ka intezaam nahi", r"नकदी नहीं", r"கையில் காசு இல்லை", r"காசு இல்ல",
     r"\bno cash", r"\bdidn'?t have (?:the )?(?:cash|money)", r"\bdid not have (?:the )?(?:cash|money)",
     r"\bcash nahi", r"\bpaise nahi", r"\bpaisa nahi", r"\bnakad nahi", r"\bchange nahi",
     r"नकद नहीं", r"पैसे नहीं", r"कैश नहीं", r"பணம் இல்லை", r"காசு இல்லை", r"கையில் பணம்",
 ]
 
+WRONG_NUMBER_PATTERNS = [
+    r"\bwrong number\b", r"\bwrong no\.?\b", r"\bdon'?t know (?:any(?:one|body)?|who) (?:called|named|is)\b",
+    r"\bno one (?:called|named|by the name)\b", r"\bnobody (?:called|named|by that name)\b", r"\bnot (?:the )?(?:right|correct) (?:person|number)\b",
+    r"\bgalat number\b", r"\bgalat no\b", r"\bko nahi jaan", r"\bko nhi jaan", r"गलत नंबर", r"को नहीं जानता", r"को नहीं जानती",
+    r"தவறான எண்", r"ராங் நம்பர்", r"யாரையும் தெரியாது", r"தெரியாது.*(?:யார்|பெயர்)",
+]
+TRUST_PATTERNS = [
+    r"\bscam", r"\bfraud", r"\bfake\b", r"\bspam\b", r"\bphishing", r"\bwho is this\b", r"\bwho are you\b", r"\bis this (?:real|genuine|legit|official)",
+    r"\bhow do i know\b", r"\bgenuine\b", r"\blegit\b", r"\bkaun ho\b", r"\bkaun bol\b", r"\basli\b", r"\bnakli\b",
+    r"धोखा", r"फ्रॉड", r"फर्जी", r"कौन बोल", r"மோசடி", r"யார் பேசுவது", r"போலி",
+]
+DISPUTE_PATTERNS = [
+    r"\b(?:never|didn'?t|did not|hasn'?t|has not|haven'?t)\s+(?:even\s+)?(?:come|came|visit(?:ed)?|show(?:ed)? up|ring|rang|knock(?:ed)?|call(?:ed)?)",
+    r"\b(?:nobody|no one|no-one|noone)\s+(?:even\s+)?(?:came|come|rang|knocked|called|visited|showed up)", r"\bnever refused\b",
+    r"\b(?:didn'?t|did not|never) refuse", r"\bnot refused\b", r"\bfake (?:attempt|remark|update)", r"\bwas (?:at )?home (?:all day|the whole day)",
+    r"\baaya hi nahi", r"\bkoi (?:aaya|nahi aaya)", r"\bkoi nahi aaya", r"\bcall (?:hi )?nahi kiya", r"\bmana nahi kiya",
+    r"कोई नहीं आया", r"आया ही नहीं", r"मना नहीं किया", r"யாரும் வரவில்லை", r"வரவே இல்லை", r"மறுக்கவில்லை",
+]
+PICKUP_PATTERNS = [
+    r"\b(?:pick(?:\s*|-)?up|pick\s+(?:it|this|the (?:parcel|package|order))\s+up|collect(?: it)?)\b.*\b(?:hub|warehouse|office|branch|store|centre|center|myself|depot|godown)", r"\bcollect (?:it )?(?:myself|from)",
+    r"\bself[\s-]?pick", r"\bkhud (?:le|aa)", r"खुद ले", r"நானே வந்து",
+]
+ITEM_INFO_PATTERNS = [
+    r"\bwhat(?:'s| is) in (?:the|my|this) (?:package|parcel|box)", r"\bwhat (?:did i|have i) order", r"\bwhich (?:order|product|item)\b",
+    r"\bwhat (?:is|was) (?:the )?(?:order|item|product)\b", r"\border kya hai\b", r"\bsame (?:guy|person|courier|delivery boy)\b", r"\bkya (?:order|mangaya|saman)\b", r"\bkaunsa (?:order|saman)\b",
+    r"क्या मंगाया", r"कौन सा ऑर्डर", r"என்ன ஆர்டர்", r"என்ன பொருள்",
+]
 NOT_ORDERED_PATTERNS = [
     r"\bnever ordered", r"\bdid ?n[o']?t order", r"\bdid not order", r"\bnot ordered", r"\bdidnt order",
     r"\bnot my order", r"\bnever placed", r"\bdidn'?t place", r"\bisn'?t mine\b", r"\bnot mine\b", r"\bmera nahi\b",
-    r"\bmera order nahi", r"\bnot for me\b", r"\bwrong person\b", r"\bwrong (?:order|parcel|package)", r"\border (?:hi )?nahi kiya", r"\border nhi kiya",
+    r"\bmera order nahi", r"\bnot for me\b", r"\bwrong (?:order|parcel|package)", r"\border (?:hi )?nahi kiya", r"\border nhi kiya",
     r"\bmaine (?:koi )?order nahi", r"\bmera order nahi",
     r"ऑर्डर नहीं किया", r"आर्डर नहीं किया", r"मंगवाया नहीं", r"मैंने .*नहीं मंगाया",
     r"ஆர்டர் செய்யவில்லை", r"ஆர்டர் பண்ணல", r"நான் ஆர்டர் செய்ய",
 ]
 DONT_WANT_PATTERNS = [
+    r"\bchanged my mind\b", r"\brather not\b", r"\bnot (?:needed|required) any ?more\b", r"\bdon'?t need it any ?more",
+    r"\bno need (?:of it|for it|anymore)\b", r"\bab nahi chahiye\b", r"\bnahi chahiye ab\b", r"\bलौटा द", r"\bnot keeping it\b",
+    r"\bvenam\b", r"\bvendam\b", r"\bvendaam\b",
     r"\bdon'?t want", r"\bdo not want", r"\bno longer (?:want|need)", r"\bdon'?t need", r"\bnot interested",
     r"\breturn it", r"\bsend it back", r"\btake it back", r"\bcancel(?: it| the order| order|$|\.|\s)",
-    r"\brefuse", r"\bnahi chahiye", r"\bnhi chahiye", r"\bnahin chahiye", r"\bnahi chaiye", r"\bwapas le ja",
+    r"(?<!never )(?<!didn't )(?<!didnt )(?<!did not )(?<!not )\brefuse", r"\bnahi chahiye", r"\bnhi chahiye", r"\bnahin chahiye", r"\bnahi chaiye", r"\bwapas le ja",
     r"\bwapas bhej", r"\bcancel kar", r"\breturn kar", r"\breturn bhej", r"\bmangta nahi", r"\bnahi lena", r"\brakh lo\b", r"\bmat bhejo",
     r"नहीं चाहिए", r"वापस ले", r"वापस भेज", r"रद्द", r"कैंसिल",
     r"வேண்டாம்", r"திருப்பி அனுப்", r"ரத்து", r"கேன்சல்",
 ]
 
 YES_PATTERNS = [
-    r"^(?:yes+|yeah|yea|yep|yup|ya+|yah|ok+|okay|okey|k|sure|hn|hnji|han ji|hanji|correct|right|confirm|confirmed|done|fine|perfect|haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|chalega|ho gaya)\b",
+    r"^(?:y|yy|yes+|yeah|yea|yep|yup|ya+|yah|ok+|okay|okey|k|sure|aama|aamaa|aam|sari|seri|correct da|hn|hnji|han ji|hanji|correct|right|confirm|confirmed|done|fine|perfect|haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|chalega|ho gaya)\b",
     r"\b(?:yes|correct|confirmed?|that'?s right|sounds good|go ahead|absolutely)\b",
     r"\b(?:haan|haa|han)\b.*\b(?:sahi|theek|thik|correct|ok)\b", r"\bsahi hai\b", r"\bsahi h\b", r"\bthik h\b", r"\btheek h\b", r"\btheek hai\b", r"\bthik hai\b",
     r"^हाँ", r"^हां", r"^जी", r"सही है", r"ठीक है", r"बिल्कुल", r"^ओके",
     r"^ஆம்", r"^ஆமா", r"சரி", r"ஓகே", r"உறுதி",
 ]
 NO_PATTERNS = [
-    r"^(?:no|nope|nah|nahi|nahin|nhi|na|galat|wrong|incorrect)\b", r"\bnot correct\b", r"\bthat'?s wrong\b",
+    r"^(?:n|no|nope|nah|nahi|nahin|nhi|na|galat|wrong|incorrect|illa|illai)\b", r"\bnot correct\b", r"\bthat'?s wrong\b",
     r"\bgalat hai\b", r"\bsahi nahi\b", r"^नहीं", r"गलत", r"सही नहीं", r"^இல்லை", r"தவறு", r"சரி இல்லை", r"வேண்டாம்",
 ]
 HUMAN_PATTERNS = [
-    r"\b(?:talk|speak|connect)\s+(?:to|with)\s+(?:a |an )?(?:human|person|agent|executive|someone|manager|customer care)",
+    r"\b(?:talk|speak|connect|chat)\s+(?:to|with)\s+(?:a |an |your |the |some |any )?(?:human|person|agent|executive|someone|somebody|manager|supervisor|senior|customer care|real person|team)",
+    r"\b(?:your|a|the)\s+(?:manager|supervisor|senior)\b", r"\bescalate\b",
     r"\bcall me\b", r"\bcustomer care\b", r"\bhuman\b", r"\breal person\b",
     r"\b(?:get|give|need|want|send|connect|transfer)\s+(?:me\s+)?(?:to\s+)?(?:a|an|some|any|your)?\s*(?:person|agent|executive|representative|rep|manager|someone|somebody|supervisor|support team)\b",
     r"\b(?:live|real|actual|human)\s+(?:agent|person|support)\b", r"\b(?:agent|executive|representative|supervisor)\s*(?:please|pls|plz)?\s*$",
     r"\bwhere is the (?:person|agent|human|executive)\b", r"\b(?:need|want)\s+to\s+talk\b", r"\b(?:some|customer|human)\s+support\b", r"\binsaan\b", r"\binsan\b", r"\bkisi se baat\b",
     r"\bkoi (?:banda|aadmi|insaan)\b", r"इंसान", r"किसी से बात", r"एजेंट", r"மனிதர்", r"ஆளிடம்", r"ஏஜென்ட்",
-    r"\bbaat karni\b", r"\bbaat karao\b", r"\bcall karo\b", r"\bphone karo\b",
+    r"\bbaat karni\b", r"\bbaat karao\b", r"\bbaat karwa(?:o|iye|ye|\s+do)?\b", r"\bbaat kara do\b", r"\bcall karo\b", r"\bphone karo\b",
     r"बात करा", r"कॉल करो", r"फोन करो", r"அழையுங்கள்", r"பேச வேண்டும்", r"கால் பண்ணு",
 ]
 ADDRESS_HINT_PATTERNS = [
@@ -174,6 +226,7 @@ ADDRESS_HINT_PATTERNS = [
     r"அருகில்", r"வீட்டு", r"தெரு",
 ]
 WANT_IT_PATTERNS = [
+    r"\bvaanga\b", r"\bvanga\b", r"\banuppunga\b", r"\bkudunga\b", r"\bplease come\b", r"\bswing by\b", r"\bdrop (?:it|by)\b",
     r"\bi want it\b", r"\bi need it\b", r"\bstill want\b", r"\bdeliver\b", r"\bre-?attempt\b", r"\bresend\b",
     r"\bcome (?:again|back|tomorrow|today)", r"\bchahiye\b", r"\bchaiye\b", r"\bbhej do\b", r"\baa jao\b",
     r"\bdubara\b", r"\bfir se\b", r"चाहिए", r"भेज दीजिए", r"आ जाइए", r"दोबारा", r"வேண்டும்", r"அனுப்புங்கள்",
@@ -190,7 +243,9 @@ OFFTOPIC_PATTERNS = [
 ]
 GREETING_PATTERNS = [r"^(?:hi|hello|hey|hii+|namaste|namaskar|vanakkam|good (?:morning|evening|afternoon))\b[!. ]*$",
                      r"^नमस्ते", r"^வணக்கம்"]
-QUESTION_STATUS_PATTERNS = [r"\bwhere is my (?:order|parcel)", r"\bwhen will (?:it|my order) (?:come|arrive)",
+QUESTION_STATUS_PATTERNS = [
+    r"\bwhen (?:will|would|can|do) (?:it|i|the (?:order|parcel|package|courier))\s*(?:get|reach|arrive|come|receive)", r"\bwhere is (?:it|the parcel|the courier)",
+    r"\bhow much (?:is|do i)\b", r"\b(?:order|cod) (?:amount|value|total)\b", r"\bkitne (?:paise|rupay|ka)\b", r"कितने का",r"\bwhere is my (?:order|parcel)", r"\bwhen will (?:it|my order) (?:come|arrive)",
                             r"\bkab aayega", r"\bkab aaega", r"कब आएगा", r"எப்போது வரும்"]
 
 
@@ -209,21 +264,21 @@ WEEKDAYS = {
 DAY_OFFSET_PATTERNS: list[tuple[int, list[str]]] = [
     (-2, [r"\bday before yesterday\b"]),
     (-1, [r"\byesterday\b", r"\byday\b", r"\bysterday\b", r"\byesterdy\b", r"நேற்று", r"நேத்து"]),
-    (2, [r"\bday after tomorrow\b", r"\bday after tmrw\b", r"\bovermorrow\b", r"\bparso\b", r"\bparson\b",
+    (2, [r"\bday after tomorrow\b", r"\bday after\b", r"\bmaruthinam\b", r"\bnaalai marunaal\b", r"\bnalaiku apram\b", r"\bday after tmrw\b", r"\bovermorrow\b", r"\bparso\b", r"\bparson\b",
          r"\bparsoo\b", r"\bparsun\b", r"परसों", r"परसो", r"நாளை\s*மறுநாள்", r"நாளைமறுநாள்", r"மறுநாள்"]),
     (3, [r"\bin (?:3|three) days\b", r"\b(?:3|three) days? later\b", r"\bafter (?:3|three) days\b",
          r"\bteen din\b", r"\b3 din\b", r"तीन दिन", r"3 दिन", r"மூன்று நாள்", r"3 நாள்"]),
     (1, [r"\btomorrow\b", r"\btmrw\b", r"\btmr\b", r"\btommorow\b", r"\btomorow\b", r"\bnext day\b",
-         r"\bkal\b", r"\bkl\b", r"कल", r"நாளை"]),
+         r"\bkal\b", r"\bkl\b", r"कल", r"நாளை", r"\bnaalai\b", r"\bnalai\b", r"\bnaalaiku\b", r"\bnalaiku\b"]),
     (0, [r"\btoday\b", r"\btonight\b", r"\bthis (?:evening|afternoon|morning)\b", r"\baaj\b",
-         r"आज", r"இன்று", r"இன்னைக்கு"]),
+         r"आज", r"இன்று", r"இன்னைக்கு", r"\binniki\b", r"\binnaiku\b", r"\bindru\b"]),
 ]
 SLOT_PATTERNS: dict[str, list[str]] = {
-    "morning": [r"\bmorning\b", r"\bmorn\b", r"\bmrng\b", r"\bmorng\b", r"\bmng\b", r"\bmornin\b", r"\bsubah\b", r"\bsubha\b", r"\bsuba\b", r"सुबह", r"காலை",
+    "morning": [r"\bmornings?\b", r"\bb4 (?:noon|12|lunch)", r"\bbefore lunch\b", r"\bkaalai\b", r"\bkalaila\b", r"\bsubeh\b", r"\bmorn\b", r"\bmrng\b", r"\bmorng\b", r"\bmng\b", r"\bmornin\b", r"\bsubah\b", r"\bsubha\b", r"\bsuba\b", r"सुबह", r"காலை",
                 r"\b(?:9|10|11)\s*(?:am|a\.m\.)", r"\bbefore (?:noon|12)", r"\bearly\b"],
-    "afternoon": [r"\bafternoon\b", r"\bnoon\b", r"\baftn\b", r"\baftrnoon\b", r"\bafter noon\b", r"\blunch\b", r"\bdopahar\b", r"\bdopehar\b", r"\bdophar\b",
+    "afternoon": [r"\bafternoons?\b", r"\bmadhiyam\b", r"\bmathiyam\b", r"\bdopahar\b", r"(?<!before )(?<!b4 )\bnoon\b", r"\baftn\b", r"\baftrnoon\b", r"\bafter noon\b", r"\blunch\b", r"\bdopahar\b", r"\bdopehar\b", r"\bdophar\b",
                   r"दोपहर", r"மதியம்", r"\b(?:12|1|2|3|4)\s*(?:pm|p\.m\.)", r"\bafter lunch\b"],
-    "evening": [r"\bevening\b", r"\beve\b", r"\bevng\b", r"\beveng\b", r"\bevnin?g?\b", r"\beveninng\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
+    "evening": [r"\bevenings?\b", r"\blate evening\b", r"\bmaalai\b", r"\bmalai\b", r"\bafter (?:6|7|8)\b", r"\beve\b", r"\bevng\b", r"\beveng\b", r"\bevnin?g?\b", r"\beveninng\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
                 r"शाम", r"रात", r"மாலை", r"இரவு", r"\b(?:5|6|7|8)\s*(?:pm|p\.m\.)", r"\bafter (?:office|work)\b"],
 }
 MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
@@ -265,10 +320,20 @@ def extract_day(text: str) -> DayRef | None:
 HOUR_RE = re.compile(r"(?<![\d:/-])(\d{1,2})(?::\d{2})?\s*(am|a\.m\.|pm|p\.m\.|baje|बजे|மணி|o'?clock|hrs?)", re.I)
 
 
+BARE_HOUR_RE = re.compile(r"\b(?:after|post|from|around|by|at|before)\s+(\d{1,2})(?::\d{2})?\b(?!\s*(?:days?|din|st|nd|rd|th|%))", re.I)
+
+
 def _slot_from_hour(text: str) -> str | None:
     m = HOUR_RE.search(text)
     if not m:
-        return None
+        b = BARE_HOUR_RE.search(text)        # "after 5", "around 7": delivery hours, so 1-7 means pm
+        if not b:
+            return None
+        h = int(b.group(1))
+        h = h + 12 if 1 <= h <= 7 else h
+        if "before" in b.group(0).lower() and h <= 12:
+            return "morning"
+        return "morning" if 8 <= h < 12 else "afternoon" if 12 <= h < 16 else "evening" if 16 <= h <= 21 else None
     h, unit = int(m.group(1)), m.group(2).lower()
     if unit.startswith("p") and h < 12:
         h += 12
@@ -285,8 +350,14 @@ def _slot_from_hour(text: str) -> str | None:
     return None
 
 
+ANY_TIME_PATTERNS = [r"\bany ?time\b", r"\bwhenever\b", r"\ball day\b", r"\bfull day\b", r"\bany slot\b", r"\bkoi bhi (?:time|samay)\b",
+                     r"\bkabhi bhi\b", r"\bpure din\b", r"कभी भी", r"किसी भी समय", r"எப்போது வேண்டுமானாலும்", r"எந்த நேரமும்"]
+
+
 def extract_slot(text: str) -> str | None:
     found = [slot for slot, pats in SLOT_PATTERNS.items() if _has(text, pats)]
+    if not found and _has(text, ANY_TIME_PATTERNS):
+        return "any"
     if not found:
         return _slot_from_hour(text)
     if len(found) == 1:
@@ -323,6 +394,9 @@ PREAMBLE_HINTS = re.compile(
 FILLER_RE = re.compile(
     r"(?:sorry|ok|okay|yes|no|haan|ji|it is|it's|its|hai|है|the pincode is|pincode is|maaf\s*(?:kijiye|karo|karna)?|"
     r"माफ़ कीजिए|माफ कीजिए|क्षमा करें|மன்னிக்கவும்|சரி|ஆம்|correct|wrong|typo|galti se|galti ho gayi)[\s.!]*", re.I)
+SENTENCE_RE = re.compile(
+    r"\b(?:is|was|were|are|wrong|galat|missing|likha|hai|couldn'?t|could not|please|bhaiya|bhai|sir|madam|courier|"
+    r"delivery|boy|guy|find|found|incomplete|correct|change|update|tha|thi|nahi|mera|my|the address|number)\b|गलत|था|है|தவறு", re.I)
 ADDRESS_WORD_RE = re.compile(
     r"\b(?:flat|house|h\.?no|plot|sector|road|rd|street|st|nagar|colony|lane|cross|block|floor|apartment|apartments|"
     r"society|tower|wing|gali|mohalla|village|vill|post|extension|enclave|layout|phase|stage|main)\b|मकान|गली|नगर|"
@@ -400,6 +474,15 @@ def parse_address(text: str) -> AddressParse:
             continue
         if FILLER_RE.fullmatch(p_clean):
             continue
+        # "Bhaiya address hai H.No 56" -> "H.No 56"; "it's 14B" -> "14B"; "please deliver to 22 MG Road" -> "22 MG Road"
+        p_clean = re.sub(r"^.{0,60}?\b(?:address|pata|पता|முகவரி)\s*(?:is|hai|है|:|-)\s*", "", p_clean, flags=re.I).strip()
+        p_clean = re.sub(r"^(?:it'?s|it is|its|please\s+)?(?:deliver(?:\s+it)?\s+to|send(?:\s+it)?\s+to|it'?s|it is|its)\s+", "",
+                         p_clean, flags=re.I).strip()
+        if not p_clean:
+            continue
+        if not re.search(r"\d", p_clean) and SENTENCE_RE.search(p_clean):
+            continue      # a sentence about the address, not part of it
+
         if not re.search(r"\d", p_clean) and (extract_day(p_clean) or extract_slot(p_clean)):
             # "... pincode 400050. Come tomorrow evening": keep scheduling words out of the address
             p_clean = re.split(r"[.!?।]\s*", p_clean)[0].strip()
@@ -423,7 +506,8 @@ def looks_like_address(text: str) -> bool:
 # ---------------------------------------------------------------------------
 NEGATION_RE = re.compile(
     r"\b(?:not|no|never|can'?t|cannot|won'?t|isn'?t|doesn'?t|don'?t|busy|unavailable|nahi|nahin|nhi|na|mat|"
-    r"mushkil|nai)\b|not possible|won't be|नहीं|नही|मत|मुश्किल|இல்லை|வேண்டாம்|முடியாது|இயலாது|வர வேண்டாம்",
+    r"mushkil|nai)\b|not possible|won't be|\bis bad\b|\bbad day\b|\bnot good\b|\bno good\b|\bdoesn'?t (?:work|suit)|\bwon'?t (?:work|suit)|"
+    r"\bnot (?:free|around|home|available)\b|\bnahi chalega\b|\bnahi chal(?:ega|egi)\b|ठीक नहीं|नहीं|नही|मत|मुश्किल|இல்லை|வேண்டாம்|முடியாது|இயலாது|வர வேண்டாம்",
     re.I)
 CLAUSE_SPLIT_RE = re.compile(r"[,.;!?।\n]+|\s(?:but|lekin|par|magar|instead|rather|ஆனால்|लेकिन|पर|बल्कि)\s", re.I)
 
@@ -467,7 +551,19 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
     t_wo_time_neg = t
     for c in time_neg_clauses:
         t_wo_time_neg = t_wo_time_neg.replace(c, " ")
-    if _has(t, NOT_ORDERED_PATTERNS):
+    if _has(t, WRONG_NUMBER_PATTERNS):
+        u.intents.append("wrong_number")
+    if _has(t, TRUST_PATTERNS):
+        u.intents.append("trust")
+    if _has(t, DISPUTE_PATTERNS):
+        u.intents.append("dispute")
+    if _has(t, PICKUP_PATTERNS):
+        u.intents.append("pickup")
+    if _has(t, ITEM_INFO_PATTERNS):
+        u.intents.append("item_info")
+    if u.has("wrong_number"):
+        pass  # a stranger's "not my order" is not the customer's return request
+    elif _has(t, NOT_ORDERED_PATTERNS):
         u.intents.append("not_ordered")
     elif _has(t_wo_time_neg, DONT_WANT_PATTERNS) and not _has(t, [r"\bdon'?t want (?:to )?(?:pay )?cash", r"cash nahi"]):
         u.intents.append("dont_want")
@@ -475,14 +571,23 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("prepaid")
     elif _has(t, NO_CASH_PATTERNS):
         u.intents.append("no_cash")
+    neg_pairs = []
     for clause in split_clauses(t):
         d, sl = extract_day(clause), extract_slot(clause)
-        if NEGATION_RE.search(clause):
-            u.not_day = u.not_day or d
-            u.not_slot = u.not_slot or sl
+        if NEGATION_RE.search(clause) and not _has(clause, DISPUTE_PATTERNS):
+            neg_pairs.append((d, sl))
         else:
             u.day = u.day or d
             u.slot = u.slot or sl
+    for d, sl in neg_pairs:
+        # "kal subah nahi, shaam ko": the negation is about the time; tomorrow still stands.
+        if d and sl and u.slot and not u.day:
+            u.day = d
+            d = None
+        elif d and sl and u.day and not u.slot:
+            sl = None
+        u.not_day = u.not_day or d
+        u.not_slot = u.not_slot or sl
     if u.day or u.slot:
         u.intents.append("schedule")
     if u.not_day or u.not_slot:

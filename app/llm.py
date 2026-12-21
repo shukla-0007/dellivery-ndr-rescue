@@ -82,7 +82,7 @@ class Usage:
 
 usage = Usage()
 
-GEMINI_MODELS = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash"]
+GEMINI_MODELS = ["gemini-flash-lite-latest", "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-2.5-flash-lite"]
 
 
 class LLMClassifier:
@@ -108,6 +108,9 @@ class LLMClassifier:
                     continue
                 if exc.response.status_code == 429:      # free-tier quota: back off for a minute
                     self.cooldown_until = time.time() + 60
+                if exc.response.status_code in (401, 402, 403):  # bad key or no credit: rules only for 10 min
+                    log.warning("LLM key refused (%s); running on rules only", exc.response.status_code)
+                    self.cooldown_until = time.time() + 600
                 raise
         raise last or RuntimeError("no LLM model available")
 

@@ -31,3 +31,7 @@ The Souled Store:
 # Example of a brand that does not allow switching COD to prepaid:
 # SomeBrand:
 #   allowed_actions: [reattempt, address_update, rto]
+# Demo brand used in tests and the walkthrough: COD only, so the agent never offers prepaid.
+Demo COD-only:
+  tone: formal
+  allowed_actions: [reattempt, address_update, rto]
