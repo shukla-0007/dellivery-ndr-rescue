@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -126,12 +128,32 @@ def _make_engine(url: str):
     return eng
 
 
-engine = _make_engine(settings.database_url)
+def _safe_engine(url: str):
+    try:
+        return _make_engine(url)
+    except Exception as exc:  # e.g. an unresolved ${{Postgres.DATABASE_URL}} reference
+        logging.getLogger("db").error("bad DATABASE_URL (%s), falling back to SQLite", type(exc).__name__)
+        return _make_engine("sqlite:///./ndr.db")
+
+
+engine = _safe_engine(settings.database_url)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 
 def init_db(eng=None) -> None:
-    Base.metadata.create_all(eng or engine)
+    global engine
+    target = eng or engine
+    for attempt in range(5):
+        try:
+            Base.metadata.create_all(target)
+            return
+        except Exception as exc:
+            logging.getLogger("db").error("database not reachable (%s), attempt %d", type(exc).__name__, attempt + 1)
+            time.sleep(2 * (attempt + 1))
+    logging.getLogger("db").error("falling back to SQLite")
+    engine = _make_engine("sqlite:///./ndr.db")
+    SessionLocal.configure(bind=engine)
+    Base.metadata.create_all(engine)
 
 
 def reset_engine(url: str) -> None:
