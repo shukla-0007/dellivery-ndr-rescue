@@ -121,7 +121,7 @@ Live: https://web-production-00ef3742.up.railway.app (ops console at `/ops`, hea
 
 1. New project → Deploy from GitHub repo → this repo (the `Dockerfile` is used; start command `python -m app.serve`).
 2. Add a Postgres database so conversations, opt-outs and the write ledger survive redeploys (Railway sets `DATABASE_URL`). Without it SQLite is used and is reset on every deploy; opt-outs are still re-read from the TMS.
-3. Variables: `TMS_API_KEY`, `EVAL_HOOKS_ENABLED=true`, `OPS_TOKEN=<password>` (protects the console and ops API), `PUBLIC_BASE_URL=https://<your domain>` (registers the TMS webhook with a secret token), optionally `LLM_API_KEY`. The poller is on whenever `TMS_API_KEY` is set (`POLLER_ENABLED=false` to turn it off).
+3. Variables: `TMS_API_KEY`, `EVAL_HOOKS_ENABLED=true`, `OPS_TOKEN=<password>` (the console's sign-in password; share `https://<your domain>/ops#password=<password>` to let someone in with one click), `PUBLIC_BASE_URL=https://<your domain>` (registers the TMS webhook with a secret token), optionally `LLM_API_KEY`. The poller is on whenever `TMS_API_KEY` is set (`POLLER_ENABLED=false` to turn it off).
 4. Settings → Networking → Generate domain. Health check: `/health`.
 
 ## Configuration

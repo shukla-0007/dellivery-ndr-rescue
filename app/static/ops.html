@@ -84,8 +84,11 @@
   .tl pre { margin:4px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; font-size:11.5px; color:var(--muted); }
   .side label { display:flex; gap:6px; align-items:center; font-size:12.5px; color:var(--muted); margin-bottom:6px; }
 
-  #gate { margin:auto; width:min(400px, 90vw); background:#fff; border:1px solid var(--line); border-radius:12px; padding:24px; display:grid; gap:12px; }
-  #gate h2 { font-size:18px; }
+  body.boot > :is(section, main, .funnel), body.boot header > :not(h1) { visibility:hidden; }
+  body.gated { background:#dfeae5; }
+  #gate { margin:auto; width:min(430px, 92vw); background:#fff; border:1px solid var(--line); border-radius:14px; padding:30px; display:grid; gap:14px; font-size:15px; box-shadow:0 16px 44px rgba(20,50,38,.14); }
+  #gate h2 { font-size:22px; line-height:1.25; } #gate label { font-weight:600; margin-bottom:-8px; }
+  #gate .pw { display:flex; gap:8px; } #gate .pw input { flex:1; min-width:0; } #gate input, #gate button { font-size:16px; min-height:46px; } #gate .hint { font-size:13.5px; } #gate .err { font-size:14px; }
   dialog { border:0; border-radius:12px; padding:22px; width:min(430px, 92vw); box-shadow:0 20px 60px rgba(0,0,0,.25); } dialog::backdrop { background:rgba(15,30,25,.45); }
   dialog h2 { font-size:17px; margin-bottom:6px; } dialog .r { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; }
   #toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:30; background:#17211d; color:#fff; padding:10px 16px; border-radius:8px; max-width:90vw; }
@@ -103,7 +106,7 @@
   }
 </style>
 </head>
-<body>
+<body class="boot">
 <header>
   <h1>NDR Rescue <span>· Ops console</span></h1>
   <span class="live" id="live" role="status"></span>
@@ -116,16 +119,18 @@
   </div></details>
   <details class="menu" id="me-menu"><summary id="me">You</summary><div>
     <label>Your name, shown on what you do<input id="agent" autocomplete="off"></label>
-    <label>Ops token<input id="token" type="password" autocomplete="off"></label>
+    <button id="signout" hidden>Sign out on this computer</button>
   </div></details>
 </header>
 
 <form id="gate" hidden>
-  <h2>Enter the ops token</h2>
-  <p class="hint">This console shows customer conversations, so it needs the token set as OPS_TOKEN on the server.</p>
-  <input id="gate-token" type="password" aria-label="Ops token" autocomplete="off">
-  <p class="err" id="gate-err" hidden>That token was not accepted. Check it and try again.</p>
-  <button class="primary">Open console</button>
+  <h2>Sign in to the ops console</h2>
+  <p>Here the Dellivery desk follows every failed delivery the AI agent is rescuing, and takes over any chat that needs a person.</p>
+  <label for="gate-token">Password</label>
+  <div class="pw"><input id="gate-token" type="password" autocomplete="current-password" aria-describedby="gate-err gate-help"><button type="button" id="gate-show" aria-pressed="false">Show</button></div>
+  <p class="err" id="gate-err" role="alert" hidden></p>
+  <button class="primary" id="gate-go">Sign in</button>
+  <p class="hint" id="gate-help">The password came with the link to this page. If you don't have it, ask the person who sent you the link.</p>
 </form>
 
 <section class="goals" id="goals" aria-label="Pilot goals"></section>
@@ -223,17 +228,26 @@ async function run(btn, fn, done) {
 // ---- Who you are, and the token ----
 let token = store.get('opsToken') || '';
 let agent = store.get('opsAgent') || 'ops';
-$('token').value = token; $('agent').value = agent;
+$('agent').value = agent;
 const showMe = () => { $('me').textContent = agent === 'ops' ? 'Set your name' : agent; }; showMe();
 $('agent').addEventListener('input', () => { agent = $('agent').value.trim() || 'ops'; store.set('opsAgent', agent); showMe(); });
-$('token').addEventListener('change', () => { token = $('token').value.trim(); store.set('opsToken', token); refresh(); });
+// A link such as /ops#password=... signs people in directly. The part after # never reaches the server or its logs.
+const linked = location.hash.match(/^#password=(.+)$/);
+if (linked) { try { token = decodeURIComponent(linked[1]); } catch { token = linked[1]; } store.set('opsToken', token); history.replaceState(null, '', location.pathname); }
+$('signout').onclick = () => { store.set('opsToken', ''); location.reload(); };
 let gated = false;
-function setGate(on) { gated = on; $('gate').hidden = !on; ['goals', 'funnel', 'main', 'poll', 'demo-menu', 'me-menu'].forEach(id => { $(id).hidden = on; }); }
-function showGate() { if (!gated) { setGate(true); $('gate-token').focus(); $('live').textContent = ''; } }
+function setGate(on) { gated = on; $('gate').hidden = !on; ['goals', 'funnel', 'main', 'poll', 'demo-menu', 'me-menu'].forEach(id => { $(id).hidden = on; }); document.body.classList.toggle('gated', on); }
+function showGate() { if (!gated) { setGate(true); if (token) gateError('The saved password no longer works. Enter the current one.'); $('gate-token').focus(); $('live').textContent = ''; } }
+function gateError(msg) { $('gate-err').textContent = msg; $('gate-err').hidden = !msg; }
+$('gate-show').onclick = () => { const f = $('gate-token'), on = f.type === 'password'; f.type = on ? 'text' : 'password'; $('gate-show').textContent = on ? 'Hide' : 'Show'; $('gate-show').setAttribute('aria-pressed', on); f.focus(); };
 $('gate').addEventListener('submit', async (e) => {
-  e.preventDefault(); token = $('gate-token').value.trim();
-  try { await api('/api/ops/config'); store.set('opsToken', token); $('token').value = token; $('gate-err').hidden = true; setGate(false); start(); }
-  catch (err) { $('gate-err').textContent = err.status === 401 ? 'That token was not accepted. Check it and try again.' : err.message; $('gate-err').hidden = false; }
+  e.preventDefault(); const go = $('gate-go');
+  token = $('gate-token').value.trim();
+  if (!token) { gateError('Enter the password first.'); $('gate-token').focus(); return; }
+  go.disabled = true; go.textContent = 'Signing in…';
+  try { await api('/api/ops/config'); store.set('opsToken', token); gateError(''); $('gate-token').value = ''; setGate(false); start(); }
+  catch (err) { gateError(err.status === 401 ? "That password isn't right. Check for missing letters or spaces and try again." : err.message); $('gate-token').select(); }
+  finally { go.disabled = false; go.textContent = 'Sign in'; }
 });
 document.addEventListener('click', (e) => document.querySelectorAll('.menu[open]').forEach(m => { if (!m.contains(e.target)) m.open = false; }));
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.querySelectorAll('.menu[open]').forEach(m => { m.open = false; m.querySelector('summary').focus(); }); });
@@ -496,7 +510,7 @@ async function refresh() {
   try {
     const f = filters(), m = await api('/api/ops/metrics?' + f);
     if (my !== seq) return;
-    renderMetrics(m);
+    $('signout').hidden = !token; renderMetrics(m);
     const p = filters(), sts = TABS.find(t => t[0] === tab)[2]; if (sts.length) p.set('status', sts.join(',')); if ($('f-q').value.trim()) p.set('q', $('f-q').value.trim());
     const d = await api('/api/ops/conversations?' + p);
     if (my !== seq) return;
@@ -504,6 +518,7 @@ async function refresh() {
     await loadDetail();
     $('live').textContent = 'Live'; $('live').className = 'live';
   } catch (e) { if (e.status !== 401) { console.log(e); $('live').textContent = 'Not updating. ' + e.message; $('live').className = 'live off'; } }
+  finally { document.body.classList.remove('boot'); }
 }
 ['f-reason', 'f-lang', 'f-brand'].forEach(id => $(id).addEventListener('change', refresh));
 let typing; $('f-q').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => { if ($('f-q').value) { tab = 'all'; tabChosen = true; } refresh(); }, 250); });
