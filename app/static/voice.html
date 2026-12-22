@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delivery support call</title>
+<style>
+  :root { color-scheme:dark; --bg:#0f1a17; --panel:#17241f; --ink:#eef4f1; --muted:#9db0a8; --green:#1fa855; --red:#d93a2f; --key:#22332d; }
+  * { box-sizing:border-box; }
+  [hidden] { display:none !important; }
+  body { margin:0; font-family:system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", "Noto Sans Devanagari", "Noto Sans Tamil", sans-serif;
+         background:#08100d; color:var(--ink); min-height:100dvh; display:flex; justify-content:center; }
+  .app { width:100%; max-width:420px; min-height:100dvh; display:flex; flex-direction:column; background:var(--bg); }
+  .demo { background:#22312d; color:#d7e3de; font-size:12.5px; padding:6px 14px; text-align:center; }
+  .who { text-align:center; padding:18px 16px 6px; }
+  .avatar { width:76px; height:76px; border-radius:50%; background:#24453a; display:grid; place-items:center; margin:0 auto 12px; font-size:30px; font-weight:700; }
+  .name { font-size:22px; font-weight:600; } .state { color:var(--muted); margin-top:4px; font-size:15px; min-height:20px; }
+  .ring .avatar { animation:ring 1.4s infinite; }
+  @keyframes ring { 0%,100% { box-shadow:0 0 0 0 rgba(31,168,85,.5); } 50% { box-shadow:0 0 0 16px rgba(31,168,85,0); } }
+  @media (prefers-reduced-motion:reduce) { .ring .avatar { animation:none; } }
+  #captions { flex:1; margin:8px 14px; padding:12px; background:var(--panel); border-radius:12px; overflow-y:auto; max-height:34dvh; font-size:15px; line-height:1.45; }
+  #captions p { margin:0 0 8px; } #captions .you { color:#8fd6a8; } #captions .note { color:var(--muted); font-size:13px; }
+  .pad { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; padding:6px 28px; }
+  .pad button { height:58px; border:0; border-radius:50%; aspect-ratio:1; justify-self:center; width:58px; background:var(--key); color:var(--ink); font-size:24px; cursor:pointer; }
+  .pad button:disabled { opacity:.4; cursor:default; }
+  .actions { display:flex; justify-content:center; gap:48px; padding:10px 0 18px; }
+  .round { width:64px; height:64px; border-radius:50%; border:0; color:#fff; font-size:15px; font-weight:600; cursor:pointer; }
+  .answer { background:var(--green); } .hang { background:var(--red); }
+  :focus-visible { outline:2px solid #fff; outline-offset:3px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="demo">Demo call: stands in for a phone call. It speaks through your browser and you answer with the keypad.</div>
+  <div class="who ring" id="who">
+    <div class="avatar" aria-hidden="true">📞</div>
+    <div class="name">Delivery support</div>
+    <div class="state" id="state" aria-live="polite">Incoming call…</div>
+  </div>
+  <div id="captions" aria-live="polite" aria-label="What the call says"></div>
+  <div class="pad" id="pad" hidden></div>
+  <div class="actions">
+    <button class="round answer" id="answer">Answer</button>
+    <button class="round hang" id="hang">End</button>
+  </div>
+</div>
+<script>
+const convId = location.pathname.split('/').pop();
+const token = new URLSearchParams(location.search).get('t') || '';
+const $ = (id) => document.getElementById(id);
+let live = false, waiting = false, tries = 0, audio, noted = false;
+
+function caption(text, cls) {
+  const p = document.createElement('p');
+  if (cls) p.className = cls;
+  p.textContent = text;
+  $('captions').appendChild(p);
+  $('captions').scrollTop = $('captions').scrollHeight;
+}
+
+function pickVoice(bcp) {
+  const voices = speechSynthesis.getVoices();
+  return voices.find(v => v.lang === bcp) || voices.find(v => v.lang && v.lang.startsWith(bcp.split('-')[0])) || null;
+}
+
+function speak(lines, bcp) {
+  speechSynthesis.cancel();
+  const voice = pickVoice(bcp);
+  if (!voice && bcp !== 'en-IN' && !noted && (noted = true)) caption('(This browser has no ' + bcp + ' voice, so the call is shown as text.)', 'note');
+  for (const line of lines) {
+    caption(line);
+    if (!('speechSynthesis' in window)) continue;
+    const u = new SpeechSynthesisUtterance(line);
+    u.lang = bcp; if (voice) u.voice = voice; u.rate = 0.95;
+    speechSynthesis.speak(u);
+  }
+}
+
+function tone(digit) {
+  // the real two-tone keypad sound, so a key press feels like a phone
+  const f = { '1':[697,1209],'2':[697,1336],'3':[697,1477],'4':[770,1209],'5':[770,1336],'6':[770,1477],
+              '7':[852,1209],'8':[852,1336],'9':[852,1477],'*':[941,1209],'0':[941,1336],'#':[941,1477] }[digit];
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const g = audio.createGain(); g.gain.value = 0.08; g.connect(audio.destination);
+    f.forEach(hz => { const o = audio.createOscillator(); o.frequency.value = hz; o.connect(g); o.start(); o.stop(audio.currentTime + 0.15); });
+  } catch { /* no audio: fine */ }
+}
+
+async function turn(digit) {
+  waiting = true; setPad(false);
+  let r;
+  try {
+    r = await fetch(`/api/voice/${encodeURIComponent(convId)}/turn?t=${encodeURIComponent(token)}`, {
+      method:'POST', headers:{ 'Content-Type':'application/json' }, body: JSON.stringify({ digit, tries }) });
+  } catch { caption('Network problem. Press the key again.', 'note'); waiting = false; setPad(true); return; }
+  if (!r.ok) { caption(r.status === 403 ? 'This call link is not valid.' : 'Something went wrong on our side.', 'note'); end(); return; }
+  const d = await r.json();
+  tries = d.tries || 0;
+  if (!d.say.length && !d.gather) { caption('Call ended.', 'note'); end(); return; }
+  speak(d.say, d.bcp47 || 'en-IN');
+  waiting = false;
+  if (!d.gather) { end(true); return; }
+  setPad(true);
+}
+
+function setPad(on) { $('pad').querySelectorAll('button').forEach(b => { b.disabled = !on; }); }
+
+function end(afterSpeech) {
+  live = false; setPad(false);
+  $('state').textContent = 'Call ended';
+  $('answer').hidden = true;
+  $('hang').textContent = 'Close';
+  if (!afterSpeech) speechSynthesis.cancel();
+}
+
+for (const k of ['1','2','3','4','5','6','7','8','9','*','0','#']) {
+  const b = document.createElement('button');
+  b.textContent = k; b.setAttribute('aria-label', 'Key ' + k);
+  b.addEventListener('click', () => { if (!live || waiting) return; tone(k); speechSynthesis.cancel(); caption('You pressed ' + k, 'you'); turn(k); });
+  $('pad').appendChild(b);
+}
+document.addEventListener('keydown', (e) => {
+  if (!live || waiting || !/^[0-9*#]$/.test(e.key)) return;
+  [...$('pad').children].find(b => b.textContent === e.key)?.click();
+});
+$('answer').addEventListener('click', () => {
+  live = true; $('who').classList.remove('ring'); $('answer').hidden = true; $('pad').hidden = false;
+  $('state').textContent = 'On call';
+  turn(null);
+});
+$('hang').addEventListener('click', () => { if (live) { caption('You ended the call.', 'note'); end(); } else window.close(); });
+if ('speechSynthesis' in window) speechSynthesis.getVoices();   // starts loading the voice list early
+</script>
+</body>
+</html>

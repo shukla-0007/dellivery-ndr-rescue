@@ -1,0 +1,110 @@
+"""Voice bonus: the keypad call drives the same agent, guardrails and TMS writes as chat."""
+from datetime import timedelta
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db, orchestrator, voice
+from app.config import settings
+from app.db import Conversation, session_scope, utcnow
+from app.tms.client import RateLimiter, TMSClient
+from app.tms.fake import FakeTMS
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    db.reset_engine(f"sqlite:///{tmp_path}/v.db")
+    ndrs = [{"ndr_id": f"N{i}", "awb": f"AWB{i}", "brand": "Plum", "reason_code": "CUSTOMER_NOT_REACHABLE", "payment_mode": "COD",
+             "cod_amount": 499, "customer": {"name": "Ravi K", "phone": f"98765432{i:02d}", "preferred_language": lang},
+             "address": {"line1": "1, X Road", "city": "Delhi", "pincode": "110033"}, "items": [{"name": "Kurta"}]}
+            for i, lang in enumerate(["en", "hi", "ta", "en"])]
+    fake = FakeTMS(ndrs, seed=3)
+    tms = TMSClient("test-key", "http://fake", http=httpx.Client(transport=fake.transport()), sleep=lambda s: None,
+                    limiter=RateLimiter(10_000, sleep=lambda s: None), max_attempts=10)
+    monkeypatch.setattr(orchestrator, "client_for", lambda key: tms)
+    monkeypatch.setattr(settings, "eval_hooks_enabled", True)
+    monkeypatch.setattr(settings, "scheduler_enabled", False)
+    from app.main import app
+    with TestClient(app) as c:
+        yield c, fake
+
+
+def start(c, awb):
+    return c.post("/api/eval/conversations", json={"awb": awb, "tms_api_key": "test-key"}).json()["conversation_id"]
+
+
+def press(c, cid, digit, token=None):
+    r = c.post(f"/api/voice/{cid}/turn?t={token or voice.call_token(cid)}", json={"digit": digit})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_keypad_call_books_a_reattempt_only_after_confirm(env):
+    c, fake = env
+    cid = start(c, "AWB0")
+    first = press(c, cid, None)
+    assert first["gather"] and "press 1" in " ".join(first["say"]).lower()
+    day = press(c, cid, "1")                       # deliver again -> day menu
+    assert "press 1" in day["say"][-1].lower()
+    slot = press(c, cid, "2")                      # second day -> time menu
+    assert "evening press 3" in slot["say"][-1].lower()
+    conf = press(c, cid, "3")                      # evening -> read back + confirm menu
+    assert "to confirm, press 1" in conf["say"][-1].lower() and fake.count("reattempt", "AWB0") == 0
+    assert not any("?" in s or "(Yes/No)" in s for s in conf["say"])
+    done = press(c, cid, "1")
+    assert not done["gather"] and fake.count("reattempt", "AWB0") == 1
+    assert press(c, cid, "1")["gather"] is False and fake.count("reattempt", "AWB0") == 1   # no double booking
+
+
+def test_press_8_opts_out_and_the_call_never_speaks_again(env):
+    c, fake = env
+    cid = start(c, "AWB1")
+    assert press(c, cid, None)["lang"] == "hi"
+    out = press(c, cid, "8")
+    assert not out["gather"] and fake.count("opt-out") >= 1
+    again = press(c, cid, None)
+    assert again["say"] == [] and again["gather"] is False
+    assert c.post(f"/api/ops/conversations/{cid}/call").status_code == 409
+
+
+def test_bad_token_and_unknown_key(env):
+    c, _ = env
+    cid = start(c, "AWB2")
+    assert c.post(f"/api/voice/{cid}/turn?t=nope", json={"digit": None}).status_code == 403
+    press(c, cid, None)
+    r = press(c, cid, "7")
+    assert r["gather"] and r["tries"] == 1
+    assert "மன்னிக்கவும்" in r["say"][0]          # Tamil customer hears Tamil
+
+
+def test_call_goes_out_after_unanswered_reminder_then_desk(env, monkeypatch):
+    c, _ = env
+    monkeypatch.setattr(settings, "voice_enabled", True)
+    cid = start(c, "AWB3")
+    t0 = utcnow()
+    orchestrator.reminder_tick(t0 + timedelta(seconds=settings.reminder_after_s + 5))
+    orchestrator.reminder_tick(t0 + timedelta(seconds=settings.reminder_after_s + settings.handoff_after_s + 10))
+    with session_scope() as s:
+        conv = s.get(Conversation, cid)
+        assert conv.state.get("call_started_at") and conv.status != "needs_ops"
+    orchestrator.reminder_tick(t0 + timedelta(seconds=settings.reminder_after_s + 3 * settings.handoff_after_s))
+    with session_scope() as s:
+        assert s.get(Conversation, cid).status == "needs_ops"
+    events = [e["type"] for e in c.get(f"/api/ops/conversations/{cid}").json()["timeline"]]
+    assert "VOICE_CALL_STARTED" in events
+
+
+def test_twiml_is_valid_and_keypad_only(env):
+    c, _ = env
+    cid = start(c, "AWB0")
+    r = c.post(f"/api/voice/{cid}/twiml?t={voice.call_token(cid)}", data={})
+    assert r.status_code == 200 and r.text.startswith("<?xml") and 'input="dtmf"' in r.text and "<Say" in r.text
+
+
+def test_call_stays_in_the_customers_language(env):
+    c, _ = env
+    cid = start(c, "AWB1")
+    press(c, cid, None)
+    r = press(c, cid, "1")
+    assert all("Choose a day" not in s for s in r["say"]) and "दिन चुनिए" in r["say"][-1]

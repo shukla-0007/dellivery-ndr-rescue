@@ -52,5 +52,14 @@ class Settings:
     brands_file: str = field(default_factory=lambda: os.getenv("BRANDS_FILE", "config/brands.yaml"))
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", ""))
 
+    # Voice (bonus): a keypad call after the one reminder goes unanswered. Free by default: the call is
+    # answered on the in-browser call page. Real phone calls need a Twilio account (paid; see README).
+    voice_enabled: bool = field(default_factory=lambda: _bool("VOICE_ENABLED", False))
+    voice_speech: bool = field(default_factory=lambda: _bool("VOICE_SPEECH", False))   # off: keypad only, no customer audio to any AI
+    twilio_account_sid: str = field(default_factory=lambda: os.getenv("TWILIO_ACCOUNT_SID", ""))
+    twilio_auth_token: str = field(default_factory=lambda: os.getenv("TWILIO_AUTH_TOKEN", ""))
+    twilio_from: str = field(default_factory=lambda: os.getenv("TWILIO_FROM", ""))
+    voice_test_to: str = field(default_factory=lambda: os.getenv("VOICE_TEST_TO", ""))   # trial: call only this verified number
+
 
 settings = Settings()

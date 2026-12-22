@@ -1,0 +1,393 @@
+"""Voice channel: a keypad phone menu (IVR) that drives the same agent, guardrails and TMS writes as chat.
+
+How it fits:
+- Each call turn maps a key press (or, if VOICE_SPEECH is on, a spoken phrase) to text the agent already
+  understands ("yes", "evening", "24 Dec", "STOP"), runs it through orchestrator.handle_customer_message,
+  and speaks the agent's reply back. So confirm-before-write, the double-booking preflight, opt-out and
+  the no-promise filter all apply to calls with no extra code.
+- The menu is rendered as Twilio TwiML (<Say>/<Gather>/<Hangup>) for real calls, or as JSON for the
+  free in-browser call simulator at /voice-sim/{conversation_id}.
+- Keypad-only by default: no audio of the customer leaves our server except through the phone carrier,
+  so addresses and numbers never reach a third-party speech AI (client legal rule). Address changes are
+  sent back to WhatsApp or the desk instead of being read out on the phone.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import date
+from xml.sax.saxutils import escape, quoteattr
+
+import httpx
+
+from .agent import dates as D
+from .agent.templates import human_date
+from .config import settings
+
+log = logging.getLogger("voice")
+
+# Voices that read each of our languages well. Polly.Aditi is a bilingual en-IN/hi-IN voice, so it also reads
+# romanised Hinglish naturally. Both are standard Twilio <Say> voices.
+SAY = {
+    "en": ("en-IN", "Polly.Aditi"),
+    "hinglish": ("hi-IN", "Polly.Aditi"),
+    "hi": ("hi-IN", "Polly.Aditi"),
+    "ta": ("ta-IN", "Google.ta-IN-Standard-A"),
+}
+BROWSER_LANG = {"en": "en-IN", "hinglish": "en-IN", "hi": "hi-IN", "ta": "ta-IN"}
+DONE_STAGES = ("done", "opted_out", "closed", "handoff")
+
+V = {
+    "intro": {
+        "en": "Hello {name}, this is {brand} delivery support. We tried to deliver your {item} but could not reach you.",
+        "hinglish": "Namaste {name}, main {brand} delivery support se bol rahi hoon. Hum aapka {item} deliver karne aaye the, par aap se baat nahi ho payi.",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बोल रही हूँ। हम आपका {item} देने आए थे, पर आपसे बात नहीं हो पाई।",
+        "ta": "வணக்கம் {name}, இது {brand} டெலிவரி உதவி மையம். உங்கள் {item} டெலிவரி செய்ய வந்தோம், ஆனால் உங்களை தொடர்பு கொள்ள முடியவில்லை.",
+    },
+    "menu_open": {
+        "en": "To get it delivered again, press 1. If you don't want it, press 2. To talk to our team, press 9. To stop all messages and calls, press 8.",
+        "hinglish": "Dobara delivery ke liye 1 dabayein. Agar nahi chahiye, to 2 dabayein. Team se baat ke liye 9. Saare messages aur calls band karne ke liye 8.",
+        "hi": "दोबारा डिलीवरी के लिए 1 दबाएँ। अगर नहीं चाहिए, तो 2 दबाएँ। टीम से बात के लिए 9। सारे संदेश और कॉल बंद करने के लिए 8।",
+        "ta": "மீண்டும் டெலிவரிக்கு 1 அழுத்தவும். வேண்டாம் என்றால் 2. எங்கள் குழுவிடம் பேச 9. எல்லா செய்திகளையும் அழைப்புகளையும் நிறுத்த 8.",
+    },
+    "menu_pay": {
+        "en": "To pay online instead of cash, press 3.",
+        "hinglish": "Cash ki jagah online pay karne ke liye 3 dabayein.",
+        "hi": "नकद की जगह ऑनलाइन भुगतान के लिए 3 दबाएँ।",
+        "ta": "பணத்துக்கு பதிலாக ஆன்லைனில் செலுத்த 3 அழுத்தவும்.",
+    },
+    "menu_day": {
+        "en": "Choose a day. {options}",
+        "hinglish": "Din chuniye. {options}",
+        "hi": "दिन चुनिए। {options}",
+        "ta": "நாளைத் தேர்ந்தெடுக்கவும். {options}",
+    },
+    "day_option": {"en": "For {day}, press {n}.", "hinglish": "{day} ke liye {n} dabayein.",
+                   "hi": "{day} के लिए {n} दबाएँ।", "ta": "{day} க்கு {n} அழுத்தவும்."},
+    "menu_slot": {
+        "en": "For morning press 1, afternoon press 2, evening press 3.",
+        "hinglish": "Subah ke liye 1, dopahar ke liye 2, shaam ke liye 3 dabayein.",
+        "hi": "सुबह के लिए 1, दोपहर के लिए 2, शाम के लिए 3 दबाएँ।",
+        "ta": "காலைக்கு 1, மதியத்துக்கு 2, மாலைக்கு 3 அழுத்தவும்.",
+    },
+    "menu_confirm": {
+        "en": "To confirm, press 1. To change it, press 2.",
+        "hinglish": "Confirm karne ke liye 1, badalne ke liye 2 dabayein.",
+        "hi": "पक्का करने के लिए 1, बदलने के लिए 2 दबाएँ।",
+        "ta": "உறுதிப்படுத்த 1, மாற்ற 2 அழுத்தவும்.",
+    },
+    "menu_far": {
+        "en": "Press the number of the option you want.",
+        "hinglish": "Jo option chahiye, uska number dabayein.",
+        "hi": "जो विकल्प चाहिए, उसका नंबर दबाएँ।",
+        "ta": "உங்களுக்கு வேண்டிய வழியின் எண்ணை அழுத்தவும்.",
+    },
+    "address_on_chat": {
+        "en": "For an address change, please reply on WhatsApp with the full address and pincode, or press 9 for our team.",
+        "hinglish": "Address badalne ke liye WhatsApp par poora address aur pincode bhejein, ya team ke liye 9 dabayein.",
+        "hi": "पता बदलने के लिए व्हाट्सऐप पर पूरा पता और पिनकोड भेजें, या टीम के लिए 9 दबाएँ।",
+        "ta": "முகவரி மாற்ற, வாட்ஸ்அப்பில் முழு முகவரியும் பின்கோடும் அனுப்புங்கள், அல்லது குழுவுக்கு 9 அழுத்தவும்.",
+    },
+    "no_input": {
+        "en": "Sorry, I didn't get that.",
+        "hinglish": "Maaf kijiye, samajh nahi aaya.",
+        "hi": "माफ़ कीजिए, समझ नहीं आया।",
+        "ta": "மன்னிக்கவும், புரியவில்லை.",
+    },
+    "goodbye": {
+        "en": "Thank you. You can also reply to us on WhatsApp. Goodbye.",
+        "hinglish": "Dhanyavaad. Aap WhatsApp par bhi reply kar sakte hain. Namaste.",
+        "hi": "धन्यवाद। आप व्हाट्सऐप पर भी जवाब दे सकते हैं। नमस्ते।",
+        "ta": "நன்றி. வாட்ஸ்அப்பிலும் பதிலளிக்கலாம். வணக்கம்.",
+    },
+    "no_order": {
+        "en": "Hello, we couldn't find a pending delivery for this number. Goodbye.",
+        "hinglish": "Namaste, is number par koi pending delivery nahi mili. Dhanyavaad.",
+        "hi": "नमस्ते, इस नंबर पर कोई बाकी डिलीवरी नहीं मिली। धन्यवाद।",
+        "ta": "வணக்கம், இந்த எண்ணுக்கு நிலுவையில் உள்ள டெலிவரி இல்லை. நன்றி.",
+    },
+}
+
+
+def vt(key: str, lang: str, **kw) -> str:
+    entry = V[key]
+    return entry.get(lang, entry["en"]).format(**kw)
+
+
+@dataclass
+class VoiceTurn:
+    """One step of the call: what to say, and whether to wait for a key press."""
+    lang: str
+    say: list[str] = field(default_factory=list)
+    gather: bool = True
+    tries: int = 0
+
+    def to_json(self) -> dict:
+        return {"lang": self.lang, "bcp47": BROWSER_LANG.get(self.lang, "en-IN"), "say": self.say,
+                "gather": self.gather, "speech": settings.voice_speech, "tries": self.tries}
+
+
+# ---------------------------------------------------------------------------
+# Configuration and auth
+# ---------------------------------------------------------------------------
+def twilio_configured() -> bool:
+    return bool(settings.twilio_account_sid and settings.twilio_auth_token and settings.twilio_from)
+
+
+def call_token(conv_id: str) -> str:
+    """Per-conversation secret in the call URLs, so nobody can drive someone else's call menu."""
+    secret = settings.twilio_auth_token or settings.ops_token or settings.tms_api_key or "dev"
+    return hashlib.sha256(f"voice|{conv_id}|{secret}".encode()).hexdigest()[:20]
+
+
+def twilio_signature_ok(url: str, params: dict, signature: str | None) -> bool:
+    """Twilio's request signature: base64(HMAC-SHA1(auth_token, url + sorted key+value pairs))."""
+    if not settings.twilio_auth_token:
+        return True                         # simulator / local use: the per-call token still applies
+    if not signature:
+        return False
+    data = url + "".join(f"{k}{params[k]}" for k in sorted(params))
+    mac = hmac.new(settings.twilio_auth_token.encode(), data.encode(), hashlib.sha1).digest()
+    return hmac.compare_digest(base64.b64encode(mac).decode(), signature)
+
+
+# ---------------------------------------------------------------------------
+# Menus: what the keypad means at each point of the conversation
+# ---------------------------------------------------------------------------
+def _day_options(now) -> list[date]:
+    return D.allowed_dates(now)[:7]
+
+
+def menu_for(state: dict, lang: str, allowed: tuple[str, ...], now) -> str:
+    stage = state.get("stage")
+    draft = state.get("draft") or {}
+    asked = state.get("asked")
+    if stage == "confirm":
+        return vt("menu_confirm", lang)
+    if asked == "far_choice":
+        return vt("menu_far", lang)
+    if state.get("focus") == "address":
+        return vt("address_on_chat", lang)
+    if stage == "collect" and state.get("focus") == "reattempt":
+        if draft.get("date") and not draft.get("slot"):
+            return vt("menu_slot", lang)
+        if not draft.get("date"):
+            opts = " ".join(vt("day_option", lang, day=human_date(d, lang), n=i)
+                            for i, d in enumerate(_day_options(now), 1))
+            return vt("menu_day", lang, options=opts)
+    menu = vt("menu_open", lang)
+    if "prepaid" in allowed and str(state.get("payment_mode") or "COD").upper() == "COD":
+        menu += " " + vt("menu_pay", lang)
+    return menu
+
+
+def text_for_key(state: dict, digit: str, now) -> str | None:
+    """Turns a key press into words the agent understands, given where the conversation is."""
+    stage = state.get("stage")
+    draft = state.get("draft") or {}
+    if digit == "8":
+        return "STOP"
+    if digit == "9":
+        return "I want to talk to a person"
+    if stage == "confirm":
+        return {"1": "yes", "2": "no, I want to change it"}.get(digit)
+    if state.get("asked") == "far_choice":
+        return digit if digit in "1234" else None
+    if stage == "collect" and state.get("focus") == "reattempt":
+        if draft.get("date") and not draft.get("slot"):
+            return {"1": "morning", "2": "afternoon", "3": "evening"}.get(digit)
+        if not draft.get("date"):
+            days = _day_options(now)
+            if digit.isdigit() and 1 <= int(digit) <= len(days):
+                d = days[int(digit) - 1]
+                return f"{d.day} {d.strftime('%b')}"
+            return None
+    return {"1": "please deliver it again", "2": "I don't want it, please return it",
+            "3": "I want to pay online"}.get(digit)
+
+
+# ---------------------------------------------------------------------------
+# Rendering
+# ---------------------------------------------------------------------------
+def render_twiml(turn: VoiceTurn, action_url: str) -> str:
+    bcp, voice = SAY.get(turn.lang, SAY["en"])
+    says = "".join(f"<Say language={quoteattr(bcp)} voice={quoteattr(voice)}>{escape(s)}</Say>" for s in turn.say if s)
+    if not turn.gather:
+        return f'<?xml version="1.0" encoding="UTF-8"?><Response>{says}<Hangup/></Response>'
+    inputs = "dtmf speech" if settings.voice_speech else "dtmf"
+    speech_attrs = f' language="{bcp}" speechTimeout="auto"' if settings.voice_speech else ""
+    nxt = escape(action_url + ("&" if "?" in action_url else "?") + f"tries={turn.tries + 1}")
+    return ('<?xml version="1.0" encoding="UTF-8"?><Response>'
+            f'<Gather input="{inputs}" numDigits="1" timeout="7" action={quoteattr(action_url)} method="POST"{speech_attrs}>'
+            f"{says}</Gather>"
+            # nothing pressed: come back to the same handler with no digits, which re-asks once and then hangs up
+            f'<Redirect method="POST">{nxt}</Redirect></Response>')
+
+
+# ---------------------------------------------------------------------------
+# Outbound calls (Twilio REST)
+# ---------------------------------------------------------------------------
+def e164(phone: str | None) -> str | None:
+    digits = "".join(ch for ch in str(phone or "") if ch.isdigit())
+    if len(digits) == 10:
+        return "+91" + digits
+    if len(digits) == 12 and digits.startswith("91"):
+        return "+" + digits
+    return None
+
+
+def place_call(conv_id: str, phone: str | None, http: httpx.Client | None = None) -> dict:
+    """Starts a Twilio call whose menu is served by /api/voice/{conv_id}/twiml. Returns Twilio's answer."""
+    to = settings.voice_test_to or e164(phone)
+    if not to:
+        raise ValueError("no callable phone number")
+    base = settings.public_base_url.rstrip("/")
+    if not base:
+        raise ValueError("PUBLIC_BASE_URL is needed so Twilio can reach the call menu")
+    tok = call_token(conv_id)
+    data = {"To": to, "From": settings.twilio_from, "Method": "POST", "Timeout": "30",
+            "Url": f"{base}/api/voice/{conv_id}/twiml?t={tok}",
+            "StatusCallback": f"{base}/api/voice/{conv_id}/status?t={tok}", "StatusCallbackMethod": "POST"}
+    url = f"https://api.twilio.com/2010-04-01/Accounts/{settings.twilio_account_sid}/Calls.json"
+    client = http or httpx.Client(timeout=15)
+    r = client.post(url, data=data, auth=(settings.twilio_account_sid, settings.twilio_auth_token))
+    body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {"raw": r.text[:200]}
+    if r.status_code >= 300:
+        raise RuntimeError(f"Twilio {r.status_code}: {body.get('message') or body}")
+    return {"sid": body.get("sid"), "status": body.get("status")}
+
+
+# ---------------------------------------------------------------------------
+# The call itself: one turn per key press, all through the chat agent
+# ---------------------------------------------------------------------------
+_EMOJI = re.compile("[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+_ANSWER_HINT = re.compile(r"\((?:yes/no|haan/nahi|हाँ/नहीं|ஆம்/இல்லை)\)", re.I)
+_STOP_HINT = re.compile(r"\((?:[^()]*\bSTOP\b[^()]*)\)")
+
+
+def spoken(text: str, menu_follows: bool) -> str:
+    """A chat reply, made fit to be read aloud: no emoji or "(Yes/No)", and when a keypad menu follows,
+    no closing question (the menu asks it)."""
+    t = _STOP_HINT.sub("", _ANSWER_HINT.sub("", _EMOJI.sub("", text)))
+    t = re.sub(r"[*_]", "", t).replace("\n", " ")
+    if menu_follows:
+        parts = re.split(r"(?<=[.!?।])\s+", t.strip())
+        kept = [p for p in parts if not p.rstrip().endswith("?")]
+        t = " ".join(kept) if kept else ""
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _load(conv_id: str):
+    from .db import Conversation, session_scope
+    with session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv is None:
+            raise KeyError(conv_id)
+        return dict(conv.state or {}), conv.status, dict(conv.ndr or {}), conv.brand
+
+
+def _ctx(conv_id: str):
+    from .orchestrator import brands
+    state, status, ndr, brand_name = _load(conv_id)
+    brand = brands.get(brand_name)
+    lang = state.get("lang") or "en"
+    state = {**state, "payment_mode": ndr.get("payment_mode")}
+    return state, status, ndr, brand, lang
+
+
+def _event(conv_id: str, type_: str, detail: dict | None = None) -> None:
+    from .db import Conversation, session_scope
+    from .orchestrator import add_event
+    with session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv:
+            add_event(s, conv, conv.awb, type_, detail or {})
+
+
+def _lock_language(conv_id: str, on: bool) -> None:
+    from .db import Conversation, session_scope
+    with session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        if conv:
+            st = dict(conv.state or {})
+            if on:
+                st["lang_locked"] = True
+            else:
+                st.pop("lang_locked", None)
+            conv.state = st
+
+
+def _finished(state: dict, status: str) -> bool:
+    return state.get("stage") in DONE_STAGES or status in ("opted_out", "resolved", "closed", "needs_ops", "human")
+
+
+def start_turn(conv_id: str, now=None) -> VoiceTurn:
+    """The customer picked up: who we are, why we call, and the menu for where the chat stands."""
+    from .agent.engine import _fmt_vars
+    state, status, ndr, brand, lang = _ctx(conv_id)
+    if status == "opted_out" or state.get("stage") == "opted_out":
+        return VoiceTurn(lang=lang, say=[], gather=False)       # never speak to a customer who said STOP
+    _event(conv_id, "VOICE_CALL_ANSWERED", {})
+    v = _fmt_vars(ndr, brand, lang)
+    intro = vt("intro", lang, name=v.get("name", ""), brand=v.get("brand", ""), item=v.get("item", ""))
+    if _finished(state, status):
+        return VoiceTurn(lang=lang, say=[intro, vt("goodbye", lang)], gather=False)
+    return VoiceTurn(lang=lang, say=[intro, menu_for(state, lang, brand.allowed_actions, now or _now())])
+
+
+def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> VoiceTurn:
+    """A key press: map it to words, let the agent handle them exactly like a chat message, speak the answer."""
+    from .orchestrator import handle_customer_message
+    state, status, ndr, brand, lang = _ctx(conv_id)
+    if status == "opted_out" or state.get("stage") == "opted_out":
+        return VoiceTurn(lang=lang, say=[], gather=False)
+    now = now or _now()
+    text = text_for_key(state, (digit or "").strip()[:1], now) if digit else None
+    if not text:
+        if tries >= 2:
+            return VoiceTurn(lang=lang, say=[vt("goodbye", lang)], gather=False)
+        return VoiceTurn(lang=lang, say=[vt("no_input", lang), menu_for(state, lang, brand.allowed_actions, now)],
+                         tries=tries + 1)
+    _event(conv_id, "VOICE_KEY", {"digit": digit, "as": text})
+    _lock_language(conv_id, True)
+    try:
+        replies = handle_customer_message(conv_id, text)
+    finally:
+        _lock_language(conv_id, False)
+    state, status, ndr, brand, lang = _ctx(conv_id)
+    if _finished(state, status):
+        says = [spoken(r, menu_follows=False) for r in replies]
+        if state.get("stage") != "opted_out":
+            says.append(vt("goodbye", lang))
+        _event(conv_id, "VOICE_CALL_ENDED", {"stage": state.get("stage")})
+        return VoiceTurn(lang=lang, say=[x for x in says if x], gather=False)
+    says = [spoken(r, menu_follows=True) for r in replies]
+    says.append(menu_for(state, lang, brand.allowed_actions, now))
+    return VoiceTurn(lang=lang, say=[x for x in says if x])
+
+
+def _now():
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc)
+
+
+def call_url(conv_id: str) -> str:
+    return f"/voice/{conv_id}?t={call_token(conv_id)}"
+
+
+def start_call(conv_id: str, phone: str | None = None, reason: str = "no reply after the reminder") -> dict:
+    """Rings the customer: a real Twilio call when it is configured, otherwise the free browser call page."""
+    if twilio_configured() and settings.public_base_url:
+        try:
+            res = place_call(conv_id, phone)
+            _event(conv_id, "VOICE_CALL_STARTED", {"via": "twilio", "reason": reason, "status": res.get("status")})
+            return {"via": "twilio", **res, "call_url": call_url(conv_id)}
+        except Exception as exc:  # noqa: BLE001 - a failed call must never break the reminder loop
+            log.warning("twilio call failed: %s", exc)
+            _event(conv_id, "VOICE_CALL_FAILED", {"error": str(exc)[:200]})
+    _event(conv_id, "VOICE_CALL_STARTED", {"via": "browser", "reason": reason})
+    return {"via": "browser", "call_url": call_url(conv_id)}

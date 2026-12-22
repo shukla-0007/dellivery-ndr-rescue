@@ -5,3 +5,4 @@ sqlalchemy>=2.0
 pyyaml>=6.0
 psycopg[binary]>=3.2
 anyio>=4
+python-multipart>=0.0.20

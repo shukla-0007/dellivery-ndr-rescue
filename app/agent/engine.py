@@ -395,6 +395,8 @@ class Engine:
         return self._collect(u, text)
 
     def _update_language(self, text: str) -> None:
+        if self.s.get("lang_locked"):
+            return                             # a key press on a call: the words are ours, the language is theirs
         stripped = text.strip()
         if len(stripped) <= NEUTRAL_MAX_LEN and stripped.upper() in {"STOP", "OK", "YES", "NO", "K", "OKAY"}:
             return

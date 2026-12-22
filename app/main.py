@@ -8,11 +8,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import func
 
 from . import orchestrator as orch
+from . import voice
 from .config import settings
 from .db import Conversation, Message, TimelineEvent, init_db, session_scope
 from .metrics import compute as compute_metrics
@@ -253,6 +254,7 @@ def ops_detail(conv_id: str):
                   .order_by(TimelineEvent.id).all())
         return {**_conv_summary(c), **_list_extras(s, [c])[c.id], "ndr": ndr,
                 "allowed_actions": list(orch.brands.get(c.brand).allowed_actions), "state": c.state, "messages": _messages(conv_id),
+                "call_url": voice.call_url(c.id),
                 "timeline": [{"at": e.at.isoformat(), "type": e.type, "detail": e.detail,
                               "conversation_id": e.conversation_id} for e in events]}
 
@@ -394,6 +396,72 @@ def root():
 @app.get("/ops", response_class=HTMLResponse, include_in_schema=False)
 def ops_page():
     return FileResponse(STATIC / "ops.html")
+
+
+# ---------------------------------------------------------------------------
+# Voice (bonus): keypad call menu. Free in the browser; real calls through Twilio when configured.
+# ---------------------------------------------------------------------------
+class KeyIn(BaseModel):
+    digit: str | None = None
+    tries: int = 0
+
+
+def _voice_guard(conv_id: str, t: str | None) -> None:
+    if not t or t != voice.call_token(conv_id):
+        raise HTTPException(403, "Bad call link")
+
+
+@app.get("/voice/{conv_id}", response_class=HTMLResponse, include_in_schema=False)
+def voice_page(conv_id: str):
+    return FileResponse(STATIC / "voice.html")
+
+
+@app.post("/api/voice/{conv_id}/turn")
+def voice_turn(conv_id: str, body: KeyIn, t: str | None = Query(default=None)):
+    _voice_guard(conv_id, t)
+    try:
+        turn = voice.start_turn(conv_id) if body.digit is None and not body.tries else \
+            voice.key_turn(conv_id, body.digit, body.tries)
+    except KeyError:
+        raise HTTPException(404, "Unknown conversation")
+    return turn.to_json()
+
+
+@app.post("/api/voice/{conv_id}/twiml", include_in_schema=False)
+async def voice_twiml(conv_id: str, request: Request, t: str | None = Query(default=None), tries: int = Query(default=0)):
+    _voice_guard(conv_id, t)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    if not voice.twilio_signature_ok(str(request.url), form, request.headers.get("X-Twilio-Signature")):
+        raise HTTPException(403, "Bad signature")
+    digits = form.get("Digits")
+    try:
+        turn = voice.start_turn(conv_id) if not digits and not tries else voice.key_turn(conv_id, digits, tries)
+    except KeyError:
+        raise HTTPException(404, "Unknown conversation")
+    action = f"{settings.public_base_url.rstrip('/')}/api/voice/{conv_id}/twiml?t={t}"
+    return Response(voice.render_twiml(turn, action), media_type="application/xml")
+
+
+@app.post("/api/voice/{conv_id}/status", include_in_schema=False)
+async def voice_status(conv_id: str, request: Request, t: str | None = Query(default=None)):
+    _voice_guard(conv_id, t)
+    form = {k: str(v) for k, v in (await request.form()).items()}
+    if not voice.twilio_signature_ok(str(request.url), form, request.headers.get("X-Twilio-Signature")):
+        raise HTTPException(403, "Bad signature")
+    voice._event(conv_id, "VOICE_CALL_STATUS", {"status": form.get("CallStatus"), "seconds": form.get("CallDuration")})
+    return {"ok": True}
+
+
+@app.post("/api/ops/conversations/{conv_id}/call", dependencies=[Depends(ops_auth)])
+def ops_call(conv_id: str):
+    with session_scope() as s:
+        c = s.get(Conversation, conv_id)
+        if not c:
+            raise HTTPException(404, "Unknown conversation")
+        if c.status == "opted_out" or (c.state or {}).get("stage") == "opted_out":
+            raise HTTPException(409, "Customer said STOP: no calls")
+        phone = ((c.ndr or {}).get("customer") or {}).get("phone")
+    return voice.start_call(conv_id, phone, reason="desk asked for a call")
 
 
 @app.get("/health")

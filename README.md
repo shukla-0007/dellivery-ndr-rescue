@@ -65,7 +65,7 @@ Open http://localhost:8000/ops, press "New demo NDR", then "Create and open chat
 
 ```bash
 bash scripts/check.sh                                       # everything below, as CI runs it
-pytest -q                                                   # 71 tests: TMS faults, agent flows, guards, ops actions, API hooks
+pytest -q                                                   # 80 tests: TMS faults, agent flows, guards, ops actions, API hooks
 python -m eval.run_eval                                     # 300 sample conversations
 python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
 python -m eval.build_adversarial && python -m eval.build_novel   # regenerate the sets below
@@ -103,6 +103,17 @@ bash scripts/redteam.sh --n 10 --only far_date,refund_demand   # a quick focused
 The judge is strict: it fails a chat for asking for a landmark that was already given, or for not acknowledging a complaint. Real rule breaks (a wrong write, a promise, a message after STOP) were zero in every run. The run-2 and run-3 failures are fixed too, and every confirmed failure became a reworded `regression` case. Run the red team again with a new `--seed` after each change. The free Gemini tier allows about 500 requests a day (one 40-chat run uses ~350); when the daily quota runs out the run stops early and still writes its report.
 
 **Cost per rescued shipment.** Every message we send is costed at `INR_PER_MESSAGE` (default ₹0.115, Meta's India utility/service rate from Oct 2026, before GST), plus LLM tokens at `LLM_INR_PER_M_*` (₹0 on the Gemini free tier). On the 300 samples that is 820 messages for 183 rescues, about **₹0.52 per rescued shipment** (all messages counted, including conversations that weren't rescued), well under the ₹10 the client set.
+
+## Voice bonus: keypad call (free)
+
+When the one reminder goes unanswered, the agent makes **one** keypad call before handing the case to the desk (`VOICE_ENABLED=true`). Customers who said STOP are never called.
+
+- **What the customer hears**, in their language: the brand, the item and a menu. 1 re-delivers, 2 returns, 3 switches to online payment (COD orders), 9 gets a person, 8 stops all messages and calls. They then pick a day and a time by keypad, hear the booking read back, and press 1 to confirm.
+- **Same agent, same guardrails.** Each key press becomes words the chat agent already understands ("yes", "evening", "24 Dec", "STOP") and goes through the same engine. Nothing is written before the customer confirms, double-booking protection still applies, and so do the no-refund rule and STOP.
+- **Address changes are not taken by keypad.** They go back to chat or to the desk.
+- **No customer audio reaches any AI.** The call is keypad only (`VOICE_SPEECH=false`).
+- **Free demo:** the call is answered on a browser call page, `/voice/<conversation id>?t=<token>`. It speaks through the browser's built-in voices and shows captions. In the ops console, open a conversation and click **Call (demo)**. If no call is placed, the case still goes to the desk on the normal timer.
+- **Real phone calls (optional, paid):** set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM` and `PUBLIC_BASE_URL`, and the same menu is served as TwiML at `/api/voice/<id>/twiml` with Twilio signature checks. A free Twilio trial can't play our own menu on outbound calls (trial calls only use Twilio's template URLs), so this needs an upgraded account. Use `VOICE_TEST_TO` to call only one number while testing.
 
 ## Optional LLM (free Gemini key)
 

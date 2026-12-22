@@ -436,6 +436,12 @@ function eventText(e) {
     case 'PINCODE_REJECTED': return `Pincode rejected: ${d.reason || 'not valid'}`;
     case 'WRONG_NUMBER': return 'Customer says this is the wrong number';
     case 'COURIER_DISPUTE': return 'Customer disputes what the courier reported';
+    case 'VOICE_CALL_STARTED': return d.via === 'twilio' ? 'Calling the customer (phone)' : 'Call ready for the customer (demo call page)';
+    case 'VOICE_CALL_ANSWERED': return 'Customer answered the call';
+    case 'VOICE_KEY': return `Customer pressed ${d.digit} on the call`;
+    case 'VOICE_CALL_ENDED': return 'Call ended';
+    case 'VOICE_CALL_FAILED': return 'Call could not be placed';
+    case 'VOICE_CALL_STATUS': return `Call ${d.status || 'update'}`;
     default: return cap(words({}, e.type));
   }
 }
@@ -462,7 +468,9 @@ function updateView(v, c) {
     const back = el('button', { id:'back' }, '← Queue'); back.onclick = () => document.body.classList.remove('open');
     v.head.replaceChildren(back, el('div', { class:'who' }, el('h2', {}, cust.name || c.customer || c.awb), el('div', { class:'sub' }, `${c.brand || ''} · ${c.awb} · ${c.phone}`)),
       // Demo only: in production the customer is on WhatsApp. This opens the page that stands in for their phone.
-      el('a', { href:'/chat/' + c.id, target:'_blank', rel:'noopener', title:"Demo only: opens the customer's side, which stands in for their WhatsApp" }, "Customer's phone (demo) ↗"));
+      el('a', { href:'/chat/' + c.id, target:'_blank', rel:'noopener', title:"Demo only: opens the customer's side, which stands in for their WhatsApp" }, "Customer's phone (demo) ↗"),
+      // Voice bonus: the free call page (keypad menu). Hidden once the customer said STOP: they are never called.
+      ...(c.call_url && !stopped ? [el('a', { href:c.call_url, target:'_blank', rel:'noopener', title:'Demo only: the keypad call the customer gets after the reminder goes unanswered' }, 'Call (demo) ↗')] : []));
     const add = (label, cls, fn) => { const b = el('button', { class:cls }, label); b.onclick = () => fn(b); v.head.append(b); };
     if (!stopped && !done) add('Close without booking', '', async (b) => {
       if (await ask('Close without booking anything?', 'Nothing is written to the TMS, so the courier sees no change. To book a slot or a return, use “Book the outcome yourself”.', 'Close it')) run(b, () => api(path('resolve'), { agent, note:'resolved by desk' }), 'Closed.'); });

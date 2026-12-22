@@ -466,6 +466,7 @@ def reminder_tick(now: datetime | None = None) -> int:
     sent = 0
     remind_before = now - timedelta(seconds=settings.reminder_after_s)
     handoff_before = now - timedelta(seconds=settings.handoff_after_s)
+    calls: list[tuple[str, str | None]] = []
     with session_scope() as s:
         convs = s.query(Conversation).filter(Conversation.status.in_(["in_progress", "new"])).all()
         for conv in convs:
@@ -486,11 +487,22 @@ def reminder_tick(now: datetime | None = None) -> int:
                 add_event(s, conv, conv.awb, "REMINDER_SENT", {})
                 sent += 1
             elif conv.reminder_sent_at and _aware(conv.reminder_sent_at) < handoff_before and \
-                    (not last_cust or last_cust < _aware(conv.reminder_sent_at)):
+                    (not last_cust or last_cust < _aware(conv.reminder_sent_at)) and \
+                    settings.voice_enabled and not state.get("call_started_at"):
+                # bonus: one keypad call before the desk takes it (never for STOP customers: filtered above)
+                state["call_started_at"] = now.isoformat()
+                conv.state = state
+                calls.append((conv.id, ((conv.ndr or {}).get("customer") or {}).get("phone")))
+            elif conv.reminder_sent_at and _aware(conv.reminder_sent_at) < handoff_before and \
+                    (not last_cust or last_cust < _aware(conv.reminder_sent_at)) and \
+                    (not state.get("call_started_at") or datetime.fromisoformat(state["call_started_at"]) < handoff_before):
                 state["stage"] = "handoff"
                 conv.state = state
                 conv.status = "needs_ops"
                 add_event(s, conv, conv.awb, "HANDOFF", {"reason": "no reply after one reminder"})
+    for conv_id, phone in calls:                 # outside the DB session: a call is a network request
+        from .voice import start_call
+        start_call(conv_id, phone)
     return sent
 
 
