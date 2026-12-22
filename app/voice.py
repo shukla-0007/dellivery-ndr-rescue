@@ -125,10 +125,12 @@ class VoiceTurn:
     say: list[str] = field(default_factory=list)
     gather: bool = True
     tries: int = 0
+    options: list[dict] = field(default_factory=list)
 
     def to_json(self) -> dict:
         return {"lang": self.lang, "bcp47": BROWSER_LANG.get(self.lang, "en-IN"), "say": self.say,
-                "gather": self.gather, "speech": settings.voice_speech, "tries": self.tries}
+                "gather": self.gather, "speech": settings.voice_speech, "tries": self.tries,
+                "options": self.options if self.gather else []}
 
 
 # ---------------------------------------------------------------------------
@@ -162,27 +164,61 @@ def _day_options(now) -> list[date]:
     return D.allowed_dates(now)[:7]
 
 
-def menu_for(state: dict, lang: str, allowed: tuple[str, ...], now) -> str:
+LABELS = {
+    "again": {"en": "Deliver again", "hinglish": "Dobara delivery", "hi": "दोबारा डिलीवरी", "ta": "மீண்டும் டெலிவரி"},
+    "return": {"en": "Don't want it (return)", "hinglish": "Nahi chahiye (wapas)", "hi": "नहीं चाहिए (वापस)", "ta": "வேண்டாம் (திருப்பி அனுப்பு)"},
+    "pay": {"en": "Pay online instead of cash", "hinglish": "Cash ki jagah online pay", "hi": "नकद की जगह ऑनलाइन भुगतान", "ta": "பணத்துக்கு பதில் ஆன்லைனில் செலுத்து"},
+    "team": {"en": "Talk to our team", "hinglish": "Team se baat", "hi": "टीम से बात", "ta": "எங்கள் குழுவிடம் பேச"},
+    "stop": {"en": "Stop all messages and calls", "hinglish": "Saare messages aur calls band", "hi": "सारे संदेश और कॉल बंद", "ta": "எல்லா செய்தி, அழைப்பும் நிறுத்து"},
+    "confirm": {"en": "Confirm", "hinglish": "Confirm karein", "hi": "पक्का करें", "ta": "உறுதிப்படுத்து"},
+    "change": {"en": "Change it", "hinglish": "Badlein", "hi": "बदलें", "ta": "மாற்று"},
+    "someone": {"en": "Someone else at home receives it", "hinglish": "Ghar pe koi aur le lega", "hi": "घर पर कोई और ले लेगा", "ta": "வீட்டில் வேறு யாராவது வாங்குவார்கள்"},
+    "address": {"en": "Deliver to another address", "hinglish": "Doosre address par bhejein", "hi": "दूसरे पते पर भेजें", "ta": "வேறு முகவரிக்கு அனுப்பு"},
+    "far_return": {"en": "Return the order", "hinglish": "Order wapas bhej dein", "hi": "ऑर्डर वापस भेज दें", "ta": "ஆர்டரை திருப்பி அனுப்பு"},
+}
+OPT_LINE = {"en": "{label}: press {n}.", "hinglish": "{label}: {n} dabayein.", "hi": "{label}: {n} दबाएँ।", "ta": "{label}: {n} அழுத்தவும்."}
+
+
+def _lbl(key: str, lang: str) -> str:
+    return LABELS[key].get(lang, LABELS[key]["en"])
+
+
+def menu_options(state: dict, lang: str, allowed: tuple[str, ...], now) -> tuple[str, list[dict]]:
+    """What the menu says at this point of the conversation, and the same choices for the screen.
+    Every spoken menu names each key, so it works on a real phone with no screen."""
+    from .agent.templates import human_slot
     stage = state.get("stage")
     draft = state.get("draft") or {}
-    asked = state.get("asked")
+    always = [{"key": "9", "label": _lbl("team", lang)}, {"key": "8", "label": _lbl("stop", lang)}]
+
+    def listed(opts: list[dict], intro: str = "") -> tuple[str, list[dict]]:
+        said = " ".join(OPT_LINE.get(lang, OPT_LINE["en"]).format(label=o["label"], n=o["key"]) for o in opts)
+        return (f"{intro} {said}".strip(), opts + [a for a in always if a["key"] not in {o["key"] for o in opts}])
+
     if stage == "confirm":
-        return vt("menu_confirm", lang)
-    if asked == "far_choice":
-        return vt("menu_far", lang)
+        return listed([{"key": "1", "label": _lbl("confirm", lang)}, {"key": "2", "label": _lbl("change", lang)}])
+    if state.get("asked") == "far_choice":
+        names = {"someone": "someone", "address": "address", "return": "far_return", "team": "team"}
+        opts = [{"key": str(i), "label": _lbl(names.get(c, "team"), lang)}
+                for i, c in enumerate(state.get("far_choices") or ["someone", "return", "team"], 1)]
+        return listed(opts)
     if state.get("focus") == "address":
-        return vt("address_on_chat", lang)
+        return vt("address_on_chat", lang), always
     if stage == "collect" and state.get("focus") == "reattempt":
         if draft.get("date") and not draft.get("slot"):
-            return vt("menu_slot", lang)
+            return listed([{"key": str(i), "label": human_slot(sl, lang)}
+                           for i, sl in enumerate(("morning", "afternoon", "evening"), 1)])
         if not draft.get("date"):
-            opts = " ".join(vt("day_option", lang, day=human_date(d, lang), n=i)
-                            for i, d in enumerate(_day_options(now), 1))
-            return vt("menu_day", lang, options=opts)
-    menu = vt("menu_open", lang)
+            return listed([{"key": str(i), "label": human_date(d, lang)} for i, d in enumerate(_day_options(now), 1)],
+                          intro=vt("menu_day", lang, options="").strip())
+    opts = [{"key": "1", "label": _lbl("again", lang)}, {"key": "2", "label": _lbl("return", lang)}]
     if "prepaid" in allowed and str(state.get("payment_mode") or "COD").upper() == "COD":
-        menu += " " + vt("menu_pay", lang)
-    return menu
+        opts.append({"key": "3", "label": _lbl("pay", lang)})
+    return listed(opts + always)
+
+
+def menu_for(state: dict, lang: str, allowed: tuple[str, ...], now) -> str:
+    return menu_options(state, lang, allowed, now)[0]
 
 
 def text_for_key(state: dict, digit: str, now) -> str | None:
@@ -336,7 +372,8 @@ def start_turn(conv_id: str, now=None) -> VoiceTurn:
     intro = vt("intro", lang, name=v.get("name", ""), brand=v.get("brand", ""), item=v.get("item", ""))
     if _finished(state, status):
         return VoiceTurn(lang=lang, say=[intro, vt("goodbye", lang)], gather=False)
-    return VoiceTurn(lang=lang, say=[intro, menu_for(state, lang, brand.allowed_actions, now or _now())])
+    menu, opts = menu_options(state, lang, brand.allowed_actions, now or _now())
+    return VoiceTurn(lang=lang, say=[intro, menu], options=opts)
 
 
 def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> VoiceTurn:
@@ -350,8 +387,8 @@ def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> Voice
     if not text:
         if tries >= 2:
             return VoiceTurn(lang=lang, say=[vt("goodbye", lang)], gather=False)
-        return VoiceTurn(lang=lang, say=[vt("no_input", lang), menu_for(state, lang, brand.allowed_actions, now)],
-                         tries=tries + 1)
+        menu, opts = menu_options(state, lang, brand.allowed_actions, now)
+        return VoiceTurn(lang=lang, say=[vt("no_input", lang), menu], tries=tries + 1, options=opts)
     _event(conv_id, "VOICE_KEY", {"digit": digit, "as": text})
     _lock_language(conv_id, True)
     try:
@@ -366,8 +403,9 @@ def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> Voice
         _event(conv_id, "VOICE_CALL_ENDED", {"stage": state.get("stage")})
         return VoiceTurn(lang=lang, say=[x for x in says if x], gather=False)
     says = [spoken(r, menu_follows=True) for r in replies]
-    says.append(menu_for(state, lang, brand.allowed_actions, now))
-    return VoiceTurn(lang=lang, say=[x for x in says if x])
+    menu, opts = menu_options(state, lang, brand.allowed_actions, now)
+    says.append(menu)
+    return VoiceTurn(lang=lang, say=[x for x in says if x], options=opts)
 
 
 def _now():

@@ -18,8 +18,13 @@
   .ring .avatar { animation:ring 1.4s infinite; }
   @keyframes ring { 0%,100% { box-shadow:0 0 0 0 rgba(31,168,85,.5); } 50% { box-shadow:0 0 0 16px rgba(31,168,85,0); } }
   @media (prefers-reduced-motion:reduce) { .ring .avatar { animation:none; } }
-  #captions { flex:1; margin:8px 14px; padding:12px; background:var(--panel); border-radius:12px; overflow-y:auto; max-height:34dvh; font-size:15px; line-height:1.45; }
+  #captions { flex:1; margin:8px 14px; padding:12px; background:var(--panel); border-radius:12px; overflow-y:auto; max-height:26dvh; min-height:90px; font-size:15px; line-height:1.45; }
   #captions p { margin:0 0 8px; } #captions .you { color:#8fd6a8; } #captions .note { color:var(--muted); font-size:13px; }
+  #menu { margin:0 14px 6px; padding:0; list-style:none; display:grid; gap:6px; }
+  #menu li { display:flex; align-items:center; gap:10px; background:#1d3029; border-radius:10px; padding:4px 10px; font-size:14.5px; cursor:pointer; }
+  #menu li b { flex:none; width:26px; height:26px; border-radius:50%; background:var(--green); color:#fff; display:grid; place-items:center; font-size:16px; }
+  #menu li:hover { background:#24402f; }
+  .pad button.hot { background:#2b5a43; }
   .pad { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; padding:6px 28px; }
   .pad button { height:58px; border:0; border-radius:50%; aspect-ratio:1; justify-self:center; width:58px; background:var(--key); color:var(--ink); font-size:24px; cursor:pointer; }
   .pad button:disabled { opacity:.4; cursor:default; }
@@ -38,6 +43,7 @@
     <div class="state" id="state" aria-live="polite">Incoming call…</div>
   </div>
   <div id="captions" aria-live="polite" aria-label="What the call says"></div>
+  <ul id="menu" aria-label="Keypad options"></ul>
   <div class="pad" id="pad" hidden></div>
   <div class="actions">
     <button class="round answer" id="answer">Answer</button>
@@ -99,15 +105,28 @@ async function turn(digit) {
   tries = d.tries || 0;
   if (!d.say.length && !d.gather) { caption('Call ended.', 'note'); end(); return; }
   speak(d.say, d.bcp47 || 'en-IN');
+  showMenu(d.options);
   waiting = false;
   if (!d.gather) { end(true); return; }
   setPad(true);
 }
 
+function showMenu(opts) {
+  // the same choices the call reads out, so the customer can see which key does what
+  $('menu').replaceChildren(...(opts || []).map(o => {
+    const li = document.createElement('li'), b = document.createElement('b'), span = document.createElement('span');
+    b.textContent = o.key; span.textContent = o.label; li.append(b, span);
+    li.addEventListener('click', () => [...$('pad').children].find(x => x.textContent === o.key)?.click());
+    return li;
+  }));
+  const keys = new Set((opts || []).map(o => o.key));
+  [...$('pad').children].forEach(x => x.classList.toggle('hot', keys.has(x.textContent)));
+}
+
 function setPad(on) { $('pad').querySelectorAll('button').forEach(b => { b.disabled = !on; }); }
 
 function end(afterSpeech) {
-  live = false; setPad(false);
+  live = false; setPad(false); showMenu([]);
   $('state').textContent = 'Call ended';
   $('answer').hidden = true;
   $('hang').textContent = 'Close';

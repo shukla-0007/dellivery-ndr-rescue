@@ -45,12 +45,13 @@ def test_keypad_call_books_a_reattempt_only_after_confirm(env):
     cid = start(c, "AWB0")
     first = press(c, cid, None)
     assert first["gather"] and "press 1" in " ".join(first["say"]).lower()
+    assert [o["key"] for o in first["options"]][:2] == ["1", "2"] and "8" in [o["key"] for o in first["options"]]
     day = press(c, cid, "1")                       # deliver again -> day menu
     assert "press 1" in day["say"][-1].lower()
     slot = press(c, cid, "2")                      # second day -> time menu
-    assert "evening press 3" in slot["say"][-1].lower()
+    assert "press 3" in slot["say"][-1].lower() and slot["options"][2]["key"] == "3"
     conf = press(c, cid, "3")                      # evening -> read back + confirm menu
-    assert "to confirm, press 1" in conf["say"][-1].lower() and fake.count("reattempt", "AWB0") == 0
+    assert "confirm: press 1" in conf["say"][-1].lower() and fake.count("reattempt", "AWB0") == 0
     assert not any("?" in s or "(Yes/No)" in s for s in conf["say"])
     done = press(c, cid, "1")
     assert not done["gather"] and fake.count("reattempt", "AWB0") == 1
@@ -108,3 +109,13 @@ def test_call_stays_in_the_customers_language(env):
     press(c, cid, None)
     r = press(c, cid, "1")
     assert all("Choose a day" not in s for s in r["say"]) and "दिन चुनिए" in r["say"][-1]
+
+
+def test_far_date_menu_names_every_option(env):
+    c, _ = env
+    cid = start(c, "AWB0")
+    c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "next month please"})
+    r = press(c, cid, None)                        # the call starts while the far-date choice is open
+    menu = r["say"][-1]
+    assert "press 1" in menu and "press 2" in menu and len(r["options"]) >= 3
+    assert all(o["label"] for o in r["options"])
