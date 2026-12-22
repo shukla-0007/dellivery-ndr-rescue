@@ -466,4 +466,4 @@ def ops_call(conv_id: str):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "eval_hooks": settings.eval_hooks_enabled, "llm": settings.llm_provider}
+    return {"ok": True, "eval_hooks": settings.eval_hooks_enabled, "llm": settings.llm_provider, "voice": settings.voice_enabled}
