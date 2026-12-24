@@ -527,3 +527,33 @@ def test_leave_it_as_it_is_keeps_the_booking():
         c.say(text)
     r = c.say("no leave it as it is")
     assert "Fri, 25 Dec" in r[0] and c.writes == ["reattempt"] and c.state["stage"] == "done"
+
+
+def test_messages_word_plus_stop_word_in_a_clause_is_stop():
+    from app.agent.nlu import understand
+    for text in ["yes but quit messaging me after this", "சரி, ஆனா இனி எனக்கு மெசேஜ் வேண்டாம்", "ab message mat bhejna",
+                 "no more reminders please"]:
+        assert understand(text, "en").has("stop"), text
+    for text in ["tell the courier to stop at gate 2 and message me, Friday morning", "koi message nahi aaya",
+                 "ye fraud message toh nahi hai na?", "please send me the message again"]:
+        assert not understand(text, "en").has("stop"), text
+
+
+def test_names_and_places_are_masked_for_the_llm():
+    from app.safety import mask_pii
+    for text, gone in [("मैं प्रिया शर्मा बोल रही हूँ", "प्रिया"), ("This is Suresh Kadam speaking", "Suresh"),
+                       ("என் பேரு கார்த்திக்", "கார்த்திக்"), ("ask for my brother Amit Verma", "Amit"),
+                       ("मेरा नाम सुनीता देवी है, घर शिव मंदिर के पास गांधी नगर में है", "गांधी"),
+                       ("nine eight seven six five four three two one zero", "nine")]:
+        assert gone not in mask_pii(text, strict=True), text
+    assert "Saturday" in mask_pii("I am busy tomorrow, come Saturday evening", strict=True)
+
+
+def test_desk_promises_are_blocked():
+    from app.safety import makes_false_promise
+    for text in ["I will refund you Rs 100", "Delivery will be free this time", "paisa wapas mil jayega",
+                 "use coupon code SAVE20", "aapko 50 rupaye ki chhoot milegi", "Refund ho jayega", "delivery free kar denge"]:
+        assert makes_false_promise(text), text
+    assert makes_false_promise("You pay only ₹300 instead of ₹399", cod_amount=399)
+    for text in ["Sorry, I can't give a refund or discount.", "Please keep ₹399 ready for the courier"]:
+        assert not makes_false_promise(text, cod_amount=399), text

@@ -93,6 +93,8 @@ def _eval_enabled() -> None:
 
 @app.post("/api/eval/conversations", dependencies=[Depends(_eval_enabled)])
 def eval_start(body: EvalStart):
+    if not (body.awb or "").strip() or not (body.tms_api_key or "").strip():
+        raise HTTPException(422, "awb and tms_api_key are required")   # an empty awb would match any NDR
     orch.remember_key(body.tms_api_key)
     try:
         ndr = orch.client_for(body.tms_api_key).get_ndr(body.awb)
@@ -355,7 +357,8 @@ def ops_demo(body: DemoIn):
         raise HTTPException(502, str(exc))
     if not ndr:
         raise HTTPException(404, "NDR not found")
-    conv, _ = orch.start_conversation(ndr, settings.tms_api_key, source="manual")
+    # a freshly created sandbox NDR is a demo; an AWB the desk typed is a real customer (phone-wide opt-out)
+    conv, _ = orch.start_conversation(ndr, settings.tms_api_key, source="manual" if body.awb else "demo")
     return {"conversation_id": conv.id, "chat_url": f"/chat/{conv.id}"}
 
 
@@ -382,7 +385,12 @@ async def tms_webhook(request: Request):
         return JSONResponse({"ok": False, "error": "no key"}, status_code=400)
     if request.query_params.get("token") != _webhook_secret():
         return JSONResponse({"ok": False, "error": "bad token"}, status_code=403)
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse({"ok": False, "error": "body is not JSON"}, status_code=400)
+    if not isinstance(payload, dict):
+        return JSONResponse({"ok": False, "error": "body must be a JSON object"}, status_code=400)
     ok = await __import__("anyio").to_thread.run_sync(orch.ingest_webhook, settings.tms_api_key, payload)
     return {"ok": ok}
 

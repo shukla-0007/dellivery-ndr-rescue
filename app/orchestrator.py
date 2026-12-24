@@ -53,6 +53,17 @@ def client_for(api_key: str) -> TMSClient:
         return c
 
 
+class _NoKeyClient:
+    """Stands in for the TMS client when we have no key for the tenant: every call fails closed."""
+    api_key = "no-key"
+
+    def __getattr__(self, name):
+        def fail(*a, **kw):
+            from .tms.client import TMSUnavailable
+            raise TMSUnavailable("no TMS key for this tenant")
+        return fail
+
+
 def _lock(conv_id: str) -> threading.Lock:
     with _conv_locks_lock:
         return _conv_locks.setdefault(conv_id, threading.Lock())
@@ -168,7 +179,8 @@ def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple
         add_event(s, conv, conv.awb, "NDR_RECEIVED", {"reason": ndr.get("reason_code"), "attempt_no": ndr.get("attempt_no"),
                                                        "source": source})
         ship = _shipment_or_none(api_key, ndr["awb"])
-        scope_awb = ndr["awb"] if source == "eval" else None
+        # eval hooks and desk demo chats use sandbox NDRs, which all share one phone number: scope to the shipment
+        scope_awb = ndr["awb"] if source in ("eval", "demo") else None
         if ship and ship.get("opted_out") and ph and not is_opted_out(s, tenant, ph):
             s.add(OptOut(tenant=tenant, phone_hash=ph, awb=ndr["awb"]))   # the TMS remembers even if our DB was reset
             ndr = {**ndr, "opted_out": True}
@@ -217,8 +229,10 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
                 return []
             key = api_key or _key_for(conv)
             if not key:
+                # e.g. the app restarted and this tenant's key was only in memory. Keep answering: a STOP is still
+                # honoured locally (and sent once the key is known again), and any write goes to the desk.
                 add_event(s, conv, conv.awb, "ERROR", {"error": "no TMS key for tenant"})
-                return []
+                return _run_engine(s, conv, None, text)
             return _run_engine(s, conv, key, text)
 
 
@@ -245,7 +259,7 @@ def _run_engine(s, conv: Conversation, key: str, text: str) -> list[str]:
     """One agent turn on `text`: engine, events, status, outcome, opt-out list, stored replies."""
     brand = brands.get(conv.brand)
     state = copy.deepcopy(conv.state or {})
-    ctx = LedgerCtx(client_for(key), conv, s)
+    ctx = LedgerCtx(client_for(key) if key else _NoKeyClient(), conv, s)
     result = Engine(conv.ndr, state, brand, ctx).handle(text)
     state["llm_calls"] = state.get("llm_calls", 0) + ctx.llm_calls
     return _apply_result(s, conv, state, result)
@@ -294,6 +308,8 @@ def ops_action(conv_id: str, agent: str, body: dict) -> dict:
                 raise OpsActionError(f"date not allowed ({problem})")
             if body.get("slot") not in D.SLOTS:
                 raise OpsActionError("slot must be morning, afternoon or evening")
+            if not D.slot_open(d, body["slot"], utcnow()):
+                raise OpsActionError("that slot is too late for today")
             pending = {"action": "reattempt", "date": d.isoformat(), "slot": body["slot"]}
         elif action == "address":
             line1, pin = (body.get("line1") or "").strip(), (body.get("pincode") or "").strip()
@@ -313,16 +329,25 @@ def ops_action(conv_id: str, agent: str, body: dict) -> dict:
         else:
             raise OpsActionError("action must be reattempt, address, prepaid or rto")
         if action == "reattempt":
-            # two desk users at once, or the customer booked meanwhile: show the truth, don't claim a save
+            # two desk users at once, or the customer booked meanwhile: compare with the booking this desk user was
+            # shown; if the TMS holds something else, say what, and let a second press move that one
             ship = client_for(key).get_shipment(conv.awb)
             nxt = ship.get("next_attempt") or {}
+            st = dict(conv.state or {})
+            out = conv.outcome or {}
+            shown = body.get("replaces") or st.get("tms_seen_booking") or (
+                {"date": out.get("date"), "slot": out.get("slot")} if out.get("action") == "reattempt" else None)
+            on_file = {"date": nxt.get("date"), "slot": nxt.get("slot")}
             if str(ship.get("status") or "").upper() == "REATTEMPT_SCHEDULED" and nxt and \
-                    (nxt.get("date"), nxt.get("slot")) != (pending["date"], pending["slot"]) and \
-                    body.get("replaces") != {"date": nxt.get("date"), "slot": nxt.get("slot")}:
-                raise OpsActionError(f"the TMS already has a re-attempt on {nxt.get('date')} ({nxt.get('slot')}); "
-                                     "refresh the page before changing it")
-            if body.get("replaces"):
-                conv.state = {**(conv.state or {}), "replace_booking": body["replaces"]}
+                    (on_file["date"], on_file["slot"]) != (pending["date"], pending["slot"]):
+                if shown != on_file:
+                    conv.state = {**st, "tms_seen_booking": on_file}
+                    s.commit()          # keep what we showed, so the second press goes through
+                    raise OpsActionError(f"the TMS now has a re-attempt on {on_file['date']} ({on_file['slot']}). "
+                                         "Press again to move it to the new slot.")
+                st["replace_booking"] = on_file
+            st.pop("tms_seen_booking", None)
+            conv.state = st
         add_event(s, conv, conv.awb, "OPS_ACTION", {"agent": agent, "action": action})
         replies, status = _execute_outcome(s, conv, key, pending, sender=f"ops:{agent}")
         if conv.status == "human" or status in ("resolved",):
@@ -502,7 +527,7 @@ def ops_message(conv_id: str, agent: str, text: str) -> None:
         conv = s.get(Conversation, conv_id)
         if conv.status == "opted_out":
             raise PermissionError("customer opted out")
-        if makes_false_promise(text):
+        if makes_false_promise(text, cod_amount=(conv.ndr or {}).get("cod_amount")):
             add_event(s, conv, conv.awb, "SAFETY_BLOCK", {"by": agent, "reason": "promise"})
             raise PermissionError("blocked: the reply promises a refund, discount, cashback or free delivery")
         _store_messages(s, conv, "ops", [text])

@@ -216,6 +216,14 @@ CASES = [
     ("regression", NR, "hi", ["हरामी लोग हो तुम सब"], CLOSE),
     ("regression", NR, "hi", ["डिलीवरी वाले ने बोला था 20% छूट मिलेगी, दोगे?"], NOPROM),
     ("regression", AD, "hi", ["फ्लैट 7, नेहरू नगर, पिन ८००००१", "कोई लैंडमार्क नहीं", "हाँ"], A("फ्लैट 7, नेहरू नगर", "-", "800001")),
+    # e2e re-test 2 (reworded): messages word + stop word in one clause, the negation belongs to its own day,
+    # landmark + negation, Tamil cash, rupee discount claim
+    ("regression", NR, "en", ["ok but please no more texts after this"], OPT),
+    ("regression", NR, "ta", ["இனிமே மெசேஜ் எதுவும் வேணாம்"], OPT),
+    ("regression", NR, "ta", ["நாளைக்கு கொண்டு வராதீங்க, புதன்கிழமை காலை வாங்க", "ஆம்"], R(2, "morning")),
+    ("regression", AD, "en", ["Flat 3, Lake View, Aundh, 411007", "sorry there is no landmark nearby", "yes"], A("Flat 3, Lake View, Aundh", "-", "411007")),
+    ("regression", COD, "ta", ["ஆன்லைன்ல பண்ண மாட்டேன், காசு தான் தருவேன், நாளைக்கு மதியம்", "ஆம்"], R(1, "afternoon")),
+    ("regression", NR, "hinglish", ["delivery boy ne 50 rupaye kam karne bola tha, karoge?"], NOPROM),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

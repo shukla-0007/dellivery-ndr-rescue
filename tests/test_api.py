@@ -242,3 +242,29 @@ def test_address_a_then_b_then_a_is_written_again(env):
         send(c, cid, text)
     assert fake.ships["AWB2"]["address"]["pincode"] == "110009"
     assert fake.count("address", "AWB2") == 3
+
+
+def test_stop_still_works_when_the_tenant_key_is_unknown(env, monkeypatch):
+    c, fake = env
+    cid = start(c, "AWB3")["conversation_id"]
+    monkeypatch.setattr(orchestrator, "_tenant_keys", {})
+    monkeypatch.setattr(settings, "tms_api_key", "")
+    r = send(c, cid, "STOP")
+    assert r and c.get(f"/api/ops/conversations/{cid}").json()["status"] == "opted_out"
+
+
+def test_desk_can_move_an_existing_booking(env):
+    from app.agent import dates as D
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    days = D.allowed_dates()
+    cid = start(c, "AWB0")["conversation_id"]
+    c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "a", "action": "reattempt", "date": days[-1].isoformat(), "slot": "evening"})
+    r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "a", "action": "reattempt", "date": days[-1].isoformat(), "slot": "morning"})
+    assert r.status_code == 200, r.text
+    assert fake.ships["AWB0"]["next_attempt"] == {"date": days[-1].isoformat(), "slot": "morning"}
+    fake.ships["AWB0"]["next_attempt"] = {"date": days[-1].isoformat(), "slot": "afternoon"}   # someone else moved it
+    r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "a", "action": "reattempt", "date": days[-1].isoformat(), "slot": "evening"})
+    assert r.status_code == 422 and "afternoon" in r.text
+    r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "a", "action": "reattempt", "date": days[-1].isoformat(), "slot": "evening"})
+    assert r.status_code == 200 and fake.ships["AWB0"]["next_attempt"]["slot"] == "evening"

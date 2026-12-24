@@ -295,7 +295,7 @@ def text_for_key(state: dict, digit: str, now) -> str | None:
         return "I want to talk to a person"
     if stage == "confirm":
         if (state.get("pending") or {}).get("action") == "reattempt":
-            return {"1": "yes", "2": "no, a different day"}.get(digit)
+            return {"1": "yes", "2": "no, a different day or time"}.get(digit)
         return {"1": "yes", "2": "no, I want to change it"}.get(digit)
     if state.get("asked") == "far_choice":
         return digit if digit in "1234" else None

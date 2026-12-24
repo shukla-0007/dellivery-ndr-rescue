@@ -534,6 +534,10 @@ class Engine:
         if (u.has("thanks") or u.has("greeting") or u.has("yes")) and not u.has("unknown"):
             self.say("closing_thanks")
             return self.r
+        if u.has("unknown") or u.has("dispute") or u.has("want_it") and out.get("action") != "reattempt":
+            # something we can't handle after the outcome is saved: a person reads it, rather than a canned reply
+            self.r.events.append(("HANDOFF", {"reason": "unhandled after outcome"}))
+            return self._handoff_human()
         self.say("already_done", summary=self._summary(out))
         return self.r
 
@@ -583,8 +587,9 @@ class Engine:
             self.set_stage("collect")
             d = self.s["draft"]
             self.s.setdefault("excluded_dates", [])
-            if pending.get("date") and pending["date"] not in self.s["excluded_dates"]:
-                self.s["excluded_dates"].append(pending["date"])
+            if pending.get("date") and pending["date"] not in self.s["excluded_dates"] and \
+                    not re.search(r"\btime\b|\bslot\b|samay|समय|நேரம்", text, re.I):
+                self.s["excluded_dates"].append(pending["date"])     # "a different day or time" keeps the day open
             d.pop("date", None)
             d.pop("slot", None)
             return self._reattempt_flow(Understanding(intents=["want_it"]))
@@ -1075,7 +1080,9 @@ class Engine:
     @staticmethod
     def _as_landmark(text: str) -> str:
         low = text.strip().lower().strip(" .!")
-        from .nlu import NO_LANDMARK_RE
+        from .nlu import LANDMARK_NEG_RE, LANDMARK_WORD_RE, NO_LANDMARK_RE
+        if LANDMARK_WORD_RE.search(text) and LANDMARK_NEG_RE.search(text) and len(text.split()) <= 8:
+            return "-"                          # "there isn't any landmark", "அடையாளம் எதுவும் இல்ல"
         if low in {"no", "none", "nahi", "nahi hai", "no landmark", "koi nahi", "नहीं", "இல்லை", "na", "nothing",
                    "kuch na", "kuch nahi", "kuchh nahi", "कुछ नहीं", "koi na", "nope", "illa"} \
                 or NO_LANDMARK_RE.search(text):
