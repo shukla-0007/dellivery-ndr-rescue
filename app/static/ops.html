@@ -391,7 +391,7 @@ function buildOutcome(v, path) {
   kind.onchange = show;
   go.onclick = async () => {
     const action = kind.value; err.hidden = true;
-    const fail = (m) => { err.textContent = m; err.hidden = false; };
+    const fail = (m) => { err.textContent = m; err.hidden = false; toast(m, true); };   // the toast stays if a refresh hides the form
     if (action === 'address' && line1.value.trim().length < 3) return fail('Add the house or flat number and street.');
     if (action === 'address' && !/^\d{6}$/.test(pin.value.trim())) return fail('The pincode needs 6 digits.');
     if (action === 'rto' && !await ask('Return this shipment to ' + (c.brand || 'the brand') + '?', 'The delivery is cancelled in the TMS and the customer is told. This cannot be undone from the console.', 'Return it', true)) return;

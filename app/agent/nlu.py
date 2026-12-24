@@ -99,7 +99,7 @@ STOP_PATTERNS = [
     r"^\W*stop\s+(?:it|this|all this|these|everything)\b", r"\bno more (?:messages|msgs|texts|whatsapp|sms)\b",
     r"\b(?:remove|delete|take)\s+(?:my|this)\s+(?:phone\s+)?(?:number|no\.?|contact)\s+(?:off|from)\b",
     r"\b(?:remove|delete|take)\s+(?:me|my name)\s+(?:off|from)\s+(?:your|the|this)\s+(?:list|database|contacts|records)\b", r"\btake me off\b",
-    r"\b(?:mera|mera phone)\s+number\s+(?:hata|remove|delete)", r"मेरा\s*नंबर\s*(?:हटा|डिलीट)", r"என்\s*நம்பர\S*\s*(?:நீக்கு|எடு)",
+    r"\b(?:mera|mera phone)\s+number\s+(?:hata|remove|delete)", r"(?:मेरा|मेरे)\s*(?:फ़ोन\s*|फोन\s*)?(?:नंबर|नम्बर)\s*(?:\S+\s*){0,4}(?:हटा|डिलीट|निकाल)", r"\bmera\s+(?:phone\s+)?number\s+(?:\S+\s+){0,4}(?:hata|nikal|delete)", r"என்\s*நம்பர\S*\s*(?:நீக்கு|எடு)",
     r"\bleave me alone\b", r"\bstop (?:bothering|disturbing|pinging|following up)", r"\bdon'?t (?:message|text|contact|ping) me\b",
     r"\b(?:message|msg|messages)\s+(?:karna|bhejna)\s+band", r"\bband karo (?:message|msg)",
     r"संदेश\s*न\s*भेज", r"मैसेज\s*न\s*भेज", r"मैसेज\s*मत(?!लब)\s*कर", r"संदेश\s*भेजना\s*बंद",
@@ -309,6 +309,26 @@ THANKS_RE = re.compile(r"^\W*(?:ok(?:ay)?\W+|sari\W+|சரி\W+|theek hai\W+|�
                        r"(?:bye|bye bye|goodbye|good bye|ta ta|tata|alvida|अलविदा|बाय|பை|போயிட்டு வரேன்|see you|take care|good night|gn)\W*(?:ji|bhai|sir|madam)?\W*$|"
                        r"^\W*(?:ok(?:ay)?\W+|sari\W+|சரி\W+|theek hai\W+|ठीक है\W+)?(?:(?:many|very|bahut|bohot|बहुत|ரொம்ப|மிக்க|romba)\s+)?(?:thanks?|thank you|thank u|thx|ty|tq|shukriya|dhanyavaad|dhanyawad|nandri|great|cool|perfect|"
                        r"धन्यवाद|शुक्रिया|நன்றி|ठीक है|theek hai|ok|okay|ok ji|accha|achha|sari|சரி)\W*(?:ji|bhai|sir|madam|so much|a lot)?\W*$", re.I)
+# a message made only of thanks / goodbye / ok words (any order, any of the four languages) is a close
+_CLOSING_WORDS = {
+    "thanks", "thank", "thankyou", "you", "u", "thx", "ty", "tq", "a", "lot", "so", "much", "very", "many", "great", "cool",
+    "perfect", "nice", "good", "awesome", "super", "ok", "okay", "okk", "k", "fine", "done", "bye", "byee", "goodbye",
+    "see", "take", "care", "night", "gn", "tata", "ta", "alvida", "chalo", "chaliye", "theek", "thik", "hai", "accha", "achha",
+    "acha", "ji", "bhai", "sir", "madam", "mam", "maam", "shukriya", "dhanyavaad", "dhanyawad", "bahut", "bohot", "nandri",
+    "romba", "sari", "seri", "and", "again",
+    "धन्यवाद", "शुक्रिया", "जी", "बहुत", "ठीक", "है", "अच्छा", "बाय", "अलविदा", "चलो", "ओके", "भाई", "आपका",
+    "நன்றி", "நன்றிங்க", "ரொம்ப", "மிக்க", "சரி", "சரிங்க", "பை", "ஓகே", "நல்லது", "ரொம்ப",
+}
+
+
+def _all_closing_words(t: str) -> bool:
+    words = [w for w in re.split(r"[\s,.!?;:()\-_'\"🙏😊👍❤️]+", t.lower()) if w]
+    has_core = any(w in {"thanks", "thank", "thankyou", "thx", "ty", "tq", "bye", "byee", "goodbye", "alvida", "tata", "gn",
+                         "shukriya", "dhanyavaad", "dhanyawad", "nandri", "धन्यवाद", "शुक्रिया", "बाय", "अलविदा", "நன்றி",
+                         "நன்றிங்க", "பை"} for w in words)
+    return 0 < len(words) <= 8 and has_core and all(w in _CLOSING_WORDS for w in words)
+
+
 OTHER_DAY_RE = re.compile(r"\b(?:a |some )?(?:different|another|other) (?:day|date)\b|\bdoosr[ea] din\b|\bdusr[ea] din\b|\bkoi aur din\b|"
                           r"दूसरा\s*दिन|दूसरे\s*दिन|कोई\s*और\s*दिन|வேறு\s*நாள்|வேற\s*நாள்", re.I)
 
@@ -318,6 +338,7 @@ NO_LANDMARK_RE = re.compile(
     r"\b(?:no|koi|none|nahi|not any|without)\s+(?:\w+\s+)?landmark\b|\blandmark\s+(?:\w+\s+){0,3}(?:nahi|nahin|na|none|not|nathi)\b|"
     r"\bkoi landmark na\b|^\W*(?:kuch|kuchh|kuch bhi)\s+(?:na|nahi|nahin|nhi)\W*$|^\W*कुछ\s*(?:नहीं|नही)\W*$|^\W*(?:onnum|ஒன்னும்|ஒன்றும்|எதுவும்)\s*(?:illa|இல்லை|இல்ல)\W*$|(?:कोई\s*)?(?:लैंडमार्क|landmark)\s*(?:\S+\s*)?(?:नहीं|नही|ना)|"
     r"(?:லேண்ட்மார்க்|landmark)\s*(?:\S+\s*)?(?:இல்லை|ஏதும் இல்லை|illa|illai)|"
+    r"^\W*(?:nope|no|nah|sorry)?\W*(?:there'?s\s+|there is\s+)?(?:none|nothing|no landmark|nothing much)\s*(?:\w+\s*){0,3}(?:around|nearby|near|close|here)\b[^\d]{0,15}$|"
     r"^\W*(?:there'?s\s+|there is\s+)?(?:nothing|no shop|no shops|nothing much|nothing really)\s*(?:is\s+)?(?:nearby|near by|near|around|close by|close|here|special)?\W*$|"
     r"^\W*(?:paas mein|aas paas|aaspaas|पास में|आसपास)?\s*(?:kuch|kuchh|कुछ)\s*(?:bhi\s*|भी\s*)?(?:nahi|nahin|nhi|नहीं|नही)\s*(?:hai|है)?\W*$|"
     r"^\W*(?:பக்கத்துல|பக்கத்தில்|பக்கத்தில|அருகில்|அருகே)?\s*(?:ஒண்ணும்|ஒன்னும்|ஒன்றும்|எதுவும்|ஏதும்)\s*(?:illa|இல்லை|இல்ல|கிடையாது)\W*$", re.I)
@@ -666,7 +687,7 @@ def clean_landmark(text: str) -> str:
     if m0:
         t = m0.group(1)
     t = re.sub(r"\s+(?:ke|ka|ki)\s+(?:bagal|bagal mein|paas|pass|saamne|samne|peeche|piche|aage)(?:\s+(?:mein|me|hai|hi))*\W*$", "", t, flags=re.I)
-    t = re.sub(r"^(?:daal do|dal do|daalo|likh do|likh lo|likh lijiye|likhiye|note karo|note kar lo|note kar lijiye|likho|add karo|add kar do|jod do|jodo|put|add|write|डाल दो|लिख दो|जोड़ दो)\s+", "", t, flags=re.I)                    # "bas landmark jod do: Saraswati School" -> "Saraswati School"
+    t = re.sub(r"^(?:daal do|dal do|daalo|add kar do|add kar dijiye|add kardo|daal dijiye|likh do|likh lo|likh lijiye|likhiye|note karo|note kar lo|note kar lijiye|likho|add karo|add kar do|jod do|jodo|put|add|write|डाल दो|लिख दो|जोड़ दो)\s+", "", t, flags=re.I)                    # "bas landmark jod do: Saraswati School" -> "Saraswati School"
     t = re.split(r"[.!?।\n]|,\s*(?:wahan|vahan|aur|and|but|par)\b", t)[0]
     for _ in range(4):
         t2 = re.sub(r"^(?:haan|han|ha|haa|yes|yeah|yep|ji|ok|okay|sure|bhai|bhaiya|sir|madam|हां|हाँ|जी|ஆம்|ஆமா|சரி|"
@@ -1034,7 +1055,7 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
     if "abuse" in u.intents:
         u.intents = [i for i in u.intents if i not in ("want_it",)] if re.search(
             r"(?:दोबारा|फिर से|dobara|dubara|phir se|fir se)\s*(?:\S+\s+)?(?:मत|mat|na|nahi)", t, re.I) else u.intents
-    if THANKS_RE.search(t):
+    if THANKS_RE.search(t) or _all_closing_words(t):
         u.intents.append("thanks")
     if KEEP_AS_IS_RE.search(t) and not u.day and not u.slot:
         u.intents = [i for i in u.intents if i not in ("dont_want", "unknown")] + ["keep_as_is"]

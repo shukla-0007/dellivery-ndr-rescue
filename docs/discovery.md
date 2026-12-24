@@ -1,66 +1,52 @@
 # Discovery note: Dellivery NDR Rescue pilot
 
-*Forward deployed engineer, 5-day placement. Sources: client brief (Ritu Malhotra, Head of Last-Mile Ops), kick-off call (Ritu, Karan from TMS, Fatima from the NDR desk), 2,000 seeded NDRs, 300 sample conversations, the TMS sandbox.*
+*Sources: client brief and kick-off call (Ritu, Karan, Fatima), 2,000 seeded NDRs, 300 sample chats, the TMS sandbox.*
+
+**Today:** 18% of COD first attempts fail. Agents call from a spreadsheet and reach about **35%**, often too late; outcomes are typed back by hand and retries have double-booked. Each RTO costs INR 150 to 200; pilot brands run at **31% RTO**.
 
 ## 1. Users
 
-| User | What they need from us |
+| User | What they need |
 |---|---|
-| **COD customer** (north India: Hinglish in Roman script; UP/Bihar older customers: Hindi script; Tamil Nadu: Tamil) | A quick, polite message in their language that fixes the delivery without a phone call. A way to say STOP. |
-| **NDR desk agent** (40 people, Gurugram, lead: Fatima) | One screen with every conversation, filters, the ability to jump into any chat, and a queue of the cases the bot couldn't close. |
-| **Ops head** (Ritu) | Rescued %, RTO trend, time to resolve, and cost per rescued shipment (finance's line is INR 10). |
-| **TMS team** (Karan) | A client that respects 30 req/min, survives 500s, never double-books a re-attempt. |
-| **Brands** | No promises of refunds, discounts or free delivery made in their name. |
-| **Legal** | No phone numbers or addresses in third-party AI prompts or logs. STOP is final. |
+| **COD customer** (Hinglish, Hindi, Tamil) | A polite message in their language that fixes it, and STOP. |
+| **NDR desk** (40 agents, lead Fatima) | Every chat on one screen, takeover, a queue of the rest. |
+| **Ops head** (Ritu) | Rescued %, RTO, time to resolve, cost (< INR 10). |
+| **TMS team** (Karan) | 30 req/min, survives 500s, never double-books. |
+| **Brands, Legal** | No refund or discount promises. No phones or addresses in AI logs. STOP is final. |
 
-## 2. Today's process
+## 2. What we built
 
-1. Courier fails a COD delivery and marks an NDR in the TMS (18% of COD first attempts).
-2. NDRs land in a spreadsheet. Desk agents call customers by hand.
-3. They reach about **35%**, usually after the courier has already marked the shipment for return.
-4. Outcomes are typed back into the TMS manually. Some re-attempts get double-booked by retries (a vendor did this last quarter).
-5. Every RTO costs the brand INR 150 to 200 in two-way freight. Pilot brands run at **31% RTO**.
+NDR feed (polling, webhook as fast path) → chat in the customer's language → outcome read back and confirmed → idempotent TMS write → timeline per shipment → ops console with takeover and metrics.
 
-## 3. What we are building (the pilot)
+Outcomes: **re-attempt** (today to +3 days, no Sundays, three slots), **address update** (pincode checked), **switch to prepaid**, **return**, **STOP**, **polite close** on abuse, **hand-off to the desk** (no reply after one reminder, asks for a person, not understood, TMS down). Bonus: a keypad voice call after the unanswered reminder.
 
-NDR feed (poll, webhook as fast path) → orchestrator → WhatsApp-style chat in the customer's language → structured outcome, read back and confirmed → idempotent TMS write-back → per-shipment timeline → ops console with takeover and metrics.
+## 3. Success metrics
 
-Outcomes the agent can reach: **re-attempt** (date today to +3 days IST, no Sundays, morning/afternoon/evening), **address update** (house number, landmark, 6-digit pincode checked against the serviceability endpoint), **switch to prepaid** (TMS sends the link), **RTO confirmed** (refused / not ordered, after confirmation), **opt-out** (STOP), **polite close** (abuse), **hand-off to desk** (no reply after one reminder, asks for a human, can't be understood, TMS down).
-
-## 4. Success metrics
-
-| Metric | Baseline | 4-week target | How we measure |
+| Metric | Baseline | 4-week target | Measured from |
 |---|---|---|---|
-| RTO rate, pilot brands | 31% | **< 24%** | TMS shipment status over all pilot NDRs (control: non-pilot brands same weeks) |
-| Re-attempt success | not tracked | **> 70%** | Delivered on the re-attempt we booked / re-attempts booked |
-| Contact rate within 30 min | ~35% reached, late | **100% messaged ≤ 30 min** | NDR attempted_at → first message (timeline) |
-| Median time to resolve | days | **< 2 h** | first message → outcome written (timeline) |
-| Rescued % | n/a | track | conversations ending in re-attempt / address / prepaid ÷ contacted |
-| Cost per rescued shipment | desk cost | **< INR 10** | (LLM tokens + message fees) ÷ rescued. Rules-first agent: INR 0 LLM cost today. |
-| Wrong write-backs | n/a | **0 double bookings** | ledger + TMS timeline audit (duplicate REATTEMPT_SCHEDULED per AWB) |
+| RTO rate, pilot brands | 31% | **< 24%** | TMS status vs non-pilot brands |
+| Re-attempt success | not tracked | **> 70%** | delivered ÷ re-attempts booked |
+| Messaged within 30 min | ~35%, late | **100%** | NDR time → first message |
+| Median time to resolve | days | **< 2 h** | first message → outcome |
+| Cost per rescue | desk cost | **< INR 10** | (LLM + message fees) ÷ rescued |
 
-## 5. Scope and non-scope
+## 4. Scope
 
-**In scope (5 days):** NDR ingestion (polling with pagination, webhook), conversation agent for the 5 failure reasons in English, Hinglish, Hindi and Tamil script, confirmation before every write, idempotent write-back with a ledger, per-shipment timeline, one reminder then hand-off, ops console (live list, filters, conversation view, takeover, metrics), PII masking, no-promise guard, STOP, per-brand config, eval harness on the 300 samples.
+**In:** ingestion, agent for the 5 NDR reasons in four languages, confirm before every write, idempotent write-back with a ledger, timeline, one reminder then hand-off, ops console, PII masking, no-promise guard, STOP, per-brand config, evals.
+**Out:** the real WhatsApp API (needs Meta approval; the web chat has the same shape), payments, routing, refunds, real console auth (one shared password), real phone calls (a free Twilio trial can't play our menu; TwiML is ready).
 
-**Not in scope:** real WhatsApp Business API (needs Meta approval and template messages; we ship a web chat with the same shape), payments (the TMS sends the link), courier routing, refunds/returns processing, a production auth system for the console (single shared password), real phone calls (a free Twilio trial can't play our own menu, so the voice bonus is a keypad call answered on a browser call page; the same menu is ready as Twilio TwiML for a paid account).
+## 5. Decisions
 
-## 6. Key decisions and trade-offs
+- **Rules first, LLM optional.** Deterministic understanding and reviewed templates cover the 300 samples, cost INR 0 and keep PII on our servers. A free-tier LLM is used only when the rules are unsure, sees masked text only, and never writes customer-facing text.
+- **Confirm, then write once.** Every outcome is read back first. Writes carry an Idempotency-Key and a ledger entry; after a 5xx or timeout we read the shipment back before retrying with the same key, within 30 req/min.
 
-- **Rules first, LLM optional.** Templated deterministic NLU and replies cover all 300 samples (100% outcome accuracy in `eval/`), cost INR 0, and keep PII on our servers. An LLM (Gemini/Groq/Claude) is a switchable fallback only for messages the rules can't classify, and only sees masked text. Trade-off: less natural phrasing; mitigated by reviewed templates per language.
-- **Confirm before write.** One extra turn per conversation, in exchange for no wrong re-attempts.
-- **Ledger + Idempotency-Key + read-back.** A write's outcome is never guessed: on a 5xx or timeout we read the shipment back before retrying with the same key.
-- **No silent date fixing.** A Sunday or out-of-window date becomes a suggestion the customer must confirm.
+## 6. Assumptions to confirm with the client
 
-## 7. Risks
+- **Support number.** 1800-123-4567 is a placeholder we made up. Each brand's real number goes in `config/brands.yaml`.
+- **Slot hours.** The brief names the slots but not the hours. We assumed morning 9am-12pm, afternoon 12pm-4pm, evening 4pm-8pm, bookable until one hour before the slot ends.
+- **One phone per sandbox.** The sandbox gives every NDR the same phone, so demo and eval chats scope STOP per shipment; production scopes it per phone.
 
-| Risk | Mitigation |
-|---|---|
-| Double re-attempt from retries / lost responses | Deterministic Idempotency-Key, write ledger, read-back verification, chaos tests (90% lost responses → exactly one write) |
-| TMS rate limit (30/min) and 500s | Per-key sliding-window limiter, Retry-After, exponential backoff with jitter, pincode cache |
-| Wrong outcome from misunderstanding (e.g. "stop wasting my time" ≠ STOP) | Read-back confirmation; abuse checked before opt-out phrases; unknown ×3 → desk |
-| PII leak to AI vendors / logs | Masking filter on all logs; LLM sees strict-masked text only; addresses parsed by rules |
-| False promises (discounts) | Output guard on every reply, templates reviewed; LLM never writes customer-facing text |
-| Customer says "not ordered" but a family member ordered | Agent mentions it once, then returns the order if they insist (Ritu: "don't fight") |
-| Spam / opt-out breach | STOP calls the TMS opt-out, blocks the phone for future NDRs, one reminder max |
-| Webhook drops events | Polling is the source of truth; webhook is deduped against it |
+## 7. Risks and mitigations
+
+- **Double re-attempt** from retries or lost responses: deterministic key, ledger, read-back. Chaos tests with 90% lost responses give exactly one write.
+- **Misunderstanding, false promises:** not understood three times goes to the desk; a guard checks every bot and desk reply.

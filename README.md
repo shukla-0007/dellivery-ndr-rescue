@@ -34,6 +34,12 @@ TMS NDR feed ──poll (paginated) / webhook──▶ Orchestrator ──▶ Co
 
 The LLM is **optional** (`LLM_PROVIDER=none` by default). With a key it is only asked to classify messages the rules couldn't, and only sees strict-masked text.
 
+### Assumptions (to confirm with the client)
+
+- The support number **1800-123-4567** is a placeholder we made up. Put each brand's real number in `config/brands.yaml` (`ops_contact`) or `OPS_CONTACT`.
+- The brief names the slots but not their hours. We assumed morning 9am-12pm, afternoon 12pm-4pm and evening 4pm-8pm, bookable until one hour before the slot ends (`app/agent/dates.py`).
+- The sandbox gives every NDR the same phone, so demo and eval chats scope STOP per shipment. Production scopes it per phone.
+
 ## Run locally (do this before every deploy)
 
 ```bash

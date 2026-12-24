@@ -569,3 +569,14 @@ def test_retest3_thanks_bye_landmark_and_remove_number():
     assert clean_landmark("likh lo Raj Medical ke bagal mein") == "Raj Medical"
     assert understand("Remove my number from your list", "en").has("stop")
     assert not understand("remove my name from the order? no, keep it", "en").has("stop")
+
+
+def test_retest4_closing_words_hindi_remove_number_landmarks():
+    from app.agent.nlu import NO_LANDMARK_RE, clean_landmark, understand
+    for t in ["great, thanks a lot!", "நன்றிங்க", "शुक्रिया जी", "chalo bye"]:
+        u = understand(t, "en")
+        assert u.has("thanks") and not u.has("unknown"), t
+    assert not understand("thanks but where is my parcel?", "en").has("thanks")
+    assert understand("मेरा नंबर अपनी लिस्ट से हटा दो", "hi").has("stop")
+    assert NO_LANDMARK_RE.search("nope, none around here")
+    assert clean_landmark("add kar do Shiv Dairy") == "Shiv Dairy"
