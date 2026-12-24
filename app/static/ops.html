@@ -398,7 +398,8 @@ function buildOutcome(v, path) {
     if (action === 'prepaid' && !await ask('Switch this order to prepaid?', 'The TMS creates a payment link and the customer gets it in the chat.', 'Switch to prepaid')) return;
     go.disabled = true; go.textContent = 'Saving…';
     try {
-      const r = await api(path('action'), { agent, action, date: date.value, slot: slot.value, line1: line1.value, landmark: lm.value, pincode: pin.value.trim(), reason: reason.value });
+      const shownBooking = (c.outcome && c.outcome.action === 'reattempt') ? { date: c.outcome.date, slot: c.outcome.slot } : null;
+      const r = await api(path('action'), { agent, action, replaces: shownBooking, date: date.value, slot: slot.value, line1: line1.value, landmark: lm.value, pincode: pin.value.trim(), reason: reason.value });
       if (r.status === 'resolved') { toast('Saved in the TMS. The customer has been told.'); v.outcome.open = false; }
       else if (r.status === 'write_pending') fail("The TMS is not answering. This isn't saved yet and will be retried automatically.");
       else fail('Not booked. The latest message in the chat says why.');

@@ -335,8 +335,15 @@ def ops_action(conv_id: str, agent: str, body: dict) -> dict:
             nxt = ship.get("next_attempt") or {}
             st = dict(conv.state or {})
             out = conv.outcome or {}
-            shown = body.get("replaces") or st.get("tms_seen_booking") or (
-                {"date": out.get("date"), "slot": out.get("slot")} if out.get("action") == "reattempt" else None)
+            if "replaces" in body:
+                # the console sends the booking it had on screen (null = none shown); a refusal stores what the TMS
+                # held, so a second press by the same user can move it
+                r = body.get("replaces") or None
+                shown = {"date": r.get("date"), "slot": r.get("slot")} if isinstance(r, dict) else None
+                shown = shown or st.get("tms_seen_booking")
+            else:
+                shown = st.get("tms_seen_booking") or (
+                    {"date": out.get("date"), "slot": out.get("slot")} if out.get("action") == "reattempt" else None)
             on_file = {"date": nxt.get("date"), "slot": nxt.get("slot")}
             if str(ship.get("status") or "").upper() == "REATTEMPT_SCHEDULED" and nxt and \
                     (on_file["date"], on_file["slot"]) != (pending["date"], pending["slot"]):

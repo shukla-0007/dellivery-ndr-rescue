@@ -268,3 +268,19 @@ def test_desk_can_move_an_existing_booking(env):
     assert r.status_code == 422 and "afternoon" in r.text
     r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "a", "action": "reattempt", "date": days[-1].isoformat(), "slot": "evening"})
     assert r.status_code == 200 and fake.ships["AWB0"]["next_attempt"]["slot"] == "evening"
+
+
+def test_two_desk_users_cannot_overwrite_each_other(env):
+    from app.agent import dates as D
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    d = D.allowed_dates()[-1].isoformat()
+    cid = start(c, "AWB0")["conversation_id"]
+    url = f"/api/ops/conversations/{cid}/action"
+    r = c.post(url, json={"agent": "a", "action": "reattempt", "replaces": None, "date": d, "slot": "evening"})
+    assert r.status_code == 200, r.text
+    r = c.post(url, json={"agent": "b", "action": "reattempt", "replaces": None, "date": d, "slot": "morning"})   # b saw no booking
+    assert r.status_code == 422 and "evening" in r.text
+    assert fake.ships["AWB0"]["next_attempt"]["slot"] == "evening"
+    r = c.post(url, json={"agent": "b", "action": "reattempt", "replaces": {"date": d, "slot": "evening"}, "date": d, "slot": "morning"})
+    assert r.status_code == 200 and fake.ships["AWB0"]["next_attempt"]["slot"] == "morning"

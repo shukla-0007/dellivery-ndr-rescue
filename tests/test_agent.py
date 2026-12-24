@@ -557,3 +557,15 @@ def test_desk_promises_are_blocked():
     assert makes_false_promise("You pay only ₹300 instead of ₹399", cod_amount=399)
     for text in ["Sorry, I can't give a refund or discount.", "Please keep ₹399 ready for the courier"]:
         assert not makes_false_promise(text, cod_amount=399), text
+
+
+def test_retest3_thanks_bye_landmark_and_remove_number():
+    from app.agent.nlu import NO_LANDMARK_RE, clean_landmark, understand
+    for t in ["ரொம்ப நன்றி", "bye", "बहुत धन्यवाद", "thanks, bye!"]:
+        u = understand(t, "en")
+        assert u.has("thanks") and not u.has("unknown"), t
+    for t in ["nothing nearby", "பக்கத்துல ஒண்ணும் இல்ல", "paas mein kuch nahi hai"]:
+        assert NO_LANDMARK_RE.search(t), t
+    assert clean_landmark("likh lo Raj Medical ke bagal mein") == "Raj Medical"
+    assert understand("Remove my number from your list", "en").has("stop")
+    assert not understand("remove my name from the order? no, keep it", "en").has("stop")
