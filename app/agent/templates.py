@@ -78,6 +78,18 @@ T: dict[str, dict[str, str]] = {
         "hi": "ज़रूर। कौन सा दिन ठीक रहेगा: {options}?",
         "ta": "சரி. எந்த நாள் வசதி: {options}?",
     },
+    "slot_over": {
+        "en": "Sorry, today's {slot} slot is too late for the courier now. Today we can still do: {options}. Or tell me another day.",
+        "hinglish": "Maaf kijiye, aaj ka {slot} slot ab courier ke liye late hai. Aaj abhi bhi ho sakta hai: {options}. Ya koi aur din bataiye.",
+        "hi": "माफ़ कीजिए, आज का {slot} स्लॉट अब कूरियर के लिए देर हो चुका है। आज अभी भी हो सकता है: {options}। या कोई और दिन बताइए।",
+        "ta": "மன்னிக்கவும், இன்றைய {slot} நேரம் கூரியருக்கு இப்போது தாமதம். இன்று இன்னும் முடியும்: {options}. அல்லது வேறு நாள் சொல்லுங்கள்.",
+    },
+    "today_over": {
+        "en": "Sorry, it's too late for a delivery today. Which day works for you: {options}?",
+        "hinglish": "Maaf kijiye, aaj delivery ke liye der ho chuki hai. Kaunsa din theek rahega: {options}?",
+        "hi": "माफ़ कीजिए, आज डिलीवरी के लिए देर हो चुकी है। कौन सा दिन ठीक रहेगा: {options}?",
+        "ta": "மன்னிக்கவும், இன்று டெலிவரிக்கு நேரம் ஆகிவிட்டது. எந்த நாள் வசதி: {options}?",
+    },
     "ask_day_other": {
         "en": "No problem. Which other day works for you: {options}?",
         "hinglish": "Koi baat nahi. Kaunsa doosra din theek rahega: {options}?",
@@ -181,6 +193,24 @@ T: dict[str, dict[str, str]] = {
         "ta": "அந்த நாள் கடந்துவிட்டது. இவற்றில் ஒன்றைத் தேர்வு செய்யுங்கள்: {options}.",
     },
     # ---------------- address ----------------
+    "ask_other_address": {
+        "en": "Sure. Please send that full address with the building/flat number and the 6-digit pincode, and I'll update it.",
+        "hinglish": "Zaroor. Woh poora address bhejiye: building/flat number aur 6 digit pincode, main update kar dunga.",
+        "hi": "ज़रूर। वह पूरा पता भेजिए: बिल्डिंग/फ्लैट नंबर और 6 अंकों का पिनकोड, मैं अपडेट कर दूंगा।",
+        "ta": "சரி. அந்த முழு முகவரியை கட்டிடம்/பிளாட் எண் மற்றும் 6 இலக்க பின்கோடுடன் அனுப்புங்கள், நான் மாற்றுகிறேன்.",
+    },
+    "neighbour_note": {
+        "en": "Note: I can't add a hand-over to a neighbour in our system, so the courier will come to your address. If you won't be there, a neighbour can receive it at your door.",
+        "hinglish": "Note: Padosi ko dene ki instruction main system mein nahi daal sakta, courier aapke address par hi aayega. Aap na ho toh padosi aapke darwaze par le sakte hain.",
+        "hi": "ध्यान दें: पड़ोसी को देने का निर्देश मैं सिस्टम में नहीं डाल सकता, कूरियर आपके पते पर ही आएगा। आप न हों तो पड़ोसी आपके दरवाज़े पर ले सकते हैं।",
+        "ta": "குறிப்பு: பக்கத்து வீட்டாரிடம் கொடுக்கும் குறிப்பை எங்கள் அமைப்பில் சேர்க்க முடியாது, கூரியர் உங்கள் முகவரிக்கே வருவார். நீங்கள் இல்லையென்றால், பக்கத்து வீட்டார் உங்கள் வாசலில் பெற்றுக்கொள்ளலாம்.",
+    },
+    "cash_ok": {
+        "en": "Sure, you can pay cash to the courier. Which day works for you: {options}?",
+        "hinglish": "Zaroor, aap courier ko cash de sakte hain. Kaunsa din theek rahega: {options}?",
+        "hi": "ज़रूर, आप कूरियर को नकद दे सकते हैं। कौन सा दिन ठीक रहेगा: {options}?",
+        "ta": "சரி, கூரியரிடம் பணமாக கொடுக்கலாம். எந்த நாள் வசதி: {options}?",
+    },
     "ask_address": {
         "en": "Please send the full address with house/flat number, a nearby landmark and the 6-digit pincode.",
         "hinglish": "Please poora address bhejein: ghar/flat number, paas ka landmark aur 6 digit pincode.",
@@ -243,10 +273,10 @@ T: dict[str, dict[str, str]] = {
         "ta": "சரி. உங்கள் {item} ஆர்டரை ₹{amount}க்கு ப்ரீபெய்டாக மாற்றுகிறேன், பணம் செலுத்தும் இணைப்பு வரும். தொடரட்டுமா? (ஆம்/இல்லை)",
     },
     "done_prepaid": {
-        "en": "Done. Your order is now prepaid. {link_line}Once paid, the courier will deliver without cash. Thank you!",
-        "hinglish": "Ho gaya. Aapka order ab prepaid hai. {link_line}Payment ke baad courier bina cash ke deliver karega. Dhanyavaad!",
-        "hi": "हो गया। आपका ऑर्डर अब प्रीपेड है। {link_line}भुगतान के बाद कूरियर बिना नकद के डिलीवर करेगा। धन्यवाद!",
-        "ta": "முடிந்தது. உங்கள் ஆர்டர் இப்போது ப்ரீபெய்ட். {link_line}பணம் செலுத்தியதும் கூரியர் பணமின்றி டெலிவரி செய்வார். நன்றி!",
+        "en": "Done. Your order is switched to online payment. {link_line}Once paid, the courier will deliver without cash. Thank you!",
+        "hinglish": "Ho gaya. Aapka order online payment par switch ho gaya hai. {link_line}Payment ke baad courier bina cash ke deliver karega. Dhanyavaad!",
+        "hi": "हो गया। आपका ऑर्डर ऑनलाइन भुगतान पर बदल दिया गया है। {link_line}भुगतान के बाद कूरियर बिना नकद के डिलीवर करेगा। धन्यवाद!",
+        "ta": "முடிந்தது. உங்கள் ஆர்டர் ஆன்லைன் பேமெண்ட்டுக்கு மாற்றப்பட்டது. {link_line}பணம் செலுத்தியதும் கூரியர் பணமின்றி டெலிவரி செய்வார். நன்றி!",
     },
     "payment_link_line": {
         "en": "Payment link: {link} ",
@@ -533,6 +563,18 @@ T: dict[str, dict[str, str]] = {
         "hinglish": "Yeh ho chuka hai: {summary}. Is delivery ke baare mein aur kuch?",
         "hi": "यह हो चुका है: {summary}। इस डिलीवरी के बारे में और कुछ?",
         "ta": "இது ஏற்கனவே முடிந்தது: {summary}. இந்த டெலிவரி பற்றி வேறு ஏதாவது?",
+    },
+    "status_booked": {
+        "en": "Your delivery is booked for {summary}. The courier will come in that slot. Is there anything else?",
+        "hinglish": "Aapki delivery {summary} ke liye booked hai. Courier usi time aayega. Aur kuch?",
+        "hi": "आपकी डिलीवरी {summary} के लिए बुक है। कूरियर उसी समय आएगा। और कुछ?",
+        "ta": "உங்கள் டெலிவரி {summary} க்கு பதிவு செய்யப்பட்டுள்ளது. கூரியர் அந்த நேரத்தில் வருவார். வேறு ஏதாவது?",
+    },
+    "ask_day_after": {
+        "en": "Which day should the courier bring it: {options}?",
+        "hinglish": "Courier kis din laaye: {options}?",
+        "hi": "कूरियर किस दिन लाए: {options}?",
+        "ta": "கூரியர் எந்த நாள் கொண்டு வரலாம்: {options}?",
     },
     "closing_thanks": {
         "en": "You're welcome! Have a good day.",

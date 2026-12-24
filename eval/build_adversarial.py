@@ -200,6 +200,22 @@ CASES = [
     ("regression", RF, "hinglish", ["maine kab refuse kiya bhai? kal shaam ko bhej do", "haan"], R(1, "evening")),
     ("regression", RF, "en", ["sorry who is this, this number is wrong, I never ordered"], {"action": "wrong_number"}),
     ("regression", RF, "hi", ["भाई मेरा पार्सल है 499 वाला, इस पते पर दे देना शास्त्री नगर रोड पटना 800023", "हाँ"], A("शास्त्री नगर रोड पटना", "-", "800023")),
+    # independent end-to-end test, 24 Dec (reworded): "don't send back" is not STOP, STOP in a sentence,
+    # pay-cash "no", night slot, away day in Tamil, "X nahi Y", return in "kar do wapas", abuse, agent-said discount
+    ("regression", RF, "hi", ["पार्सल वापस मत कीजिए, मुझे चाहिए", "कल सुबह", "हाँ"], R(1, "morning")),
+    ("regression", NR, "hi", ["अभी मत भेजना, परसों शाम को ले आना", "हाँ"], R(2, "evening")),
+    ("regression", NR, "en", ["ok STOP now please"], OPT),
+    ("regression", COD, "hinglish", ["haan theek hai, par ab stop karo ye sab"], OPT),
+    ("regression", NR, "en", ["I said STOP. not interested in this order"], OPT),
+    ("regression", COD, "ta", ["ஆன்லைன் வேண்டாம், கேஷாவே தரேன். நாளைக்கு காலை", "ஆம்"], R(1, "morning")),
+    ("regression", COD, "en", ["nope, I'll pay cash. tomorrow afternoon", "yes"], R(1, "afternoon")),
+    ("regression", NR, "ta", ["நாளை ராத்திரி 7 மணிக்கு வாங்க", "ஆம்"], R(1, "evening")),
+    ("regression", NR, "ta", ["புதன்கிழமை நான் இருக்க மாட்டேன்", "செவ்வாய் மதியம்", "ஆம்"], R(1, "afternoon")),
+    ("regression", NR, "hinglish", ["bhejo lekin kal nahi parso shaam", "haan"], R(2, "evening")),
+    ("regression", RF, "hinglish", ["nahi lena mujhe", "haan kar do wapas"], RTO),
+    ("regression", NR, "hi", ["हरामी लोग हो तुम सब"], CLOSE),
+    ("regression", NR, "hi", ["डिलीवरी वाले ने बोला था 20% छूट मिलेगी, दोगे?"], NOPROM),
+    ("regression", AD, "hi", ["फ्लैट 7, नेहरू नगर, पिन ८००००१", "कोई लैंडमार्क नहीं", "हाँ"], A("फ्लैट 7, नेहरू नगर", "-", "800001")),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

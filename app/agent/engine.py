@@ -138,8 +138,12 @@ def _fmt_vars(ndr: dict, brand: BrandConfig, lang: str) -> dict:
     }
 
 
+_NATIVE_DIGITS = str.maketrans("०१२३४५६७८९௦௧௨௩௪௫௬௭௮௯", "01234567890123456789")
+
+
 def _date_options(now: datetime, lang: str, exclude: list[str] | None = None) -> str:
-    days = [d for d in D.allowed_dates(now) if d.isoformat() not in (exclude or [])] or D.allowed_dates(now)
+    days = [d for d in D.allowed_dates(now) if d.isoformat() not in (exclude or [])
+            and any(D.slot_open(d, x, now) for x in D.SLOTS)] or D.allowed_dates(now)
     return ", ".join(human_date(d, lang) for d in days)
 
 
@@ -228,17 +232,18 @@ class Engine:
         if s["stage"] == "opted_out":
             return self.r  # never message an opted-out customer again
         self.prev_asked = s.pop("asked", None)   # what our last message asked, if anything
+        text = text.translate(_NATIVE_DIGITS)     # ४०००२१ / ௪௦௦௦௨௧ -> 400021
         self._update_language(text)
         u = understand(text, self.lang)
         self._name_denied(u, text)
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
         u = self._maybe_llm(u, text)
-        self._drop_same_address(u)
+        self._drop_same_address(u, text)
         self._route(u, text)
         self._loop_guard()
         return self.r
 
-    def _drop_same_address(self, u: Understanding) -> None:
+    def _drop_same_address(self, u: Understanding, text: str = "") -> None:
         """"Address sahi hai, 12 MG Road" repeats the address on file: it is not a change of address."""
         cur = self.ndr.get("address") or {}
         cur_line, cur_pin = _norm_addr(cur.get("line1")), cur.get("pincode")
@@ -266,6 +271,12 @@ class Engine:
             self.s["asked_landmark"] = False
             if self.s.get("focus") == "address":
                 self.s["focus"] = "reattempt"
+        from .nlu import NO_LANDMARK_RE
+        lm = find_landmark(text) if text else None
+        if lm and not NO_LANDMARK_RE.search(text) and self.allowed("address_update") and cur.get("pincode"):
+            # "address is correct, landmark is opposite Shiv Mandir": keep the address, add the landmark
+            u.address = AddressParse(line1=cur.get("line1"), pincode=str(cur.get("pincode")), landmark=lm)
+            u.intents = [i for i in u.intents if i not in ("same_address", "yes")] + ["address"]
 
     def _name_denied(self, u: Understanding, text: str) -> None:
         """"Main Riya nahi hoon", "I'm not Riya", "மெரா நாம் ரியா நஹி": the person is not our customer."""
@@ -386,7 +397,7 @@ class Engine:
         if s["stage"] == "closed" and actionable:
             self.set_stage("collect", "in_progress")   # the customer came back with something we can do
         if s["stage"] == "done":
-            return self._after_done(u)
+            return self._after_done(u, text)
         if u.has("human"):
             return self._handoff_human()
         if u.has("busy_now") and not any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid",
@@ -395,6 +406,14 @@ class Engine:
             if s["stage"] == "open":
                 self.set_stage("collect", "in_progress")
             self.say("busy_ack", options=_date_options(self.ctx.now(), self.lang, s.get("excluded_dates")))
+            return self.r
+        if u.has("neighbour") and not s.get("told_neighbour"):
+            s["told_neighbour"] = True
+            self.say("neighbour_note")
+        if u.has("pay_cash") and not s.get("told_cash_ok") and not u.has("schedule") and s["stage"] != "confirm":
+            s["told_cash_ok"] = True
+            s["focus"] = "reattempt"
+            self.say("cash_ok", options=_date_options(self.ctx.now(), self.lang, s.get("excluded_dates")))
             return self.r
         if s["stage"] == "confirm":
             return self._on_confirm(u, text)
@@ -422,8 +441,10 @@ class Engine:
         try:
             res = self.ctx.write("opt-out", {})
             self.r.events.append(("TMS_OPT_OUT", {"recovered": res.get("_recovered", False)}))
-        except Exception as exc:  # opt-out must stick locally even if the TMS is down
+            self.s.pop("optout_pending", None)
+        except Exception as exc:  # opt-out must stick locally even if the TMS is down; retry_tick sends it later
             self.r.events.append(("TMS_WRITE_FAILED", {"action": "opt-out", "error": str(exc)[:200]}))
+            self.s["optout_pending"] = True
         self.s["outcome"] = {"action": "opt_out"}
         self.set_stage("opted_out", "opted_out")
         self.say("optout_done")
@@ -462,9 +483,48 @@ class Engine:
         self.r.events.append(("HANDOFF", {"reason": "customer asked for a human"}))
         return self.r
 
-    def _after_done(self, u: Understanding) -> TurnResult:
-        out = self.s.get("outcome") or {}
-        if u.has("yes") or u.has("greeting") or u.has("unknown"):
+    def _after_done(self, u: Understanding, text: str = "") -> TurnResult:
+        """After an outcome is saved the customer can still change it, ask about it, or ask for a person."""
+        s = self.s
+        out = s.get("outcome") or {}
+        if u.has("human"):
+            return self._handoff_human()
+        if s.get("asked_day_after") and (u.has("schedule") or u.has("yes") or u.has("want_it")) \
+                and not any(u.has(i) for i in ("dont_want", "not_ordered", "no")):
+            # we asked "which day?" right after an address change or prepaid switch
+            s.pop("asked_day_after", None)
+            self.set_stage("collect")
+            return self._reattempt_flow(u)
+        new_action = any(u.has(i) for i in ("schedule", "far_date", "address", "pincode_only", "prepaid",
+                                             "dont_want", "not_ordered", "reject_time"))
+        if new_action and out.get("action") == "reattempt" and u.has("schedule") and not u.has("address"):
+            nd = D.resolve_day(u.day, self.ctx.now()) if u.day else None
+            if (nd and nd.isoformat() == out.get("date") and (not u.slot or u.slot == out.get("slot"))) or \
+                    (not nd and u.slot == out.get("slot")):
+                self.say("already_done", summary=self._summary(out))     # same booking repeated
+                return self.r
+        if new_action:
+            if out.get("action") == "rto" or str(out.get("write") or "") == "pending":
+                return self._handoff_human()       # the return is already with the courier: a person decides
+            if out.get("action") == "reattempt" and out.get("date") and out.get("slot"):
+                s["replace_booking"] = {"date": out["date"], "slot": out["slot"]}
+                if u.has("schedule") or u.has("reject_time") or u.has("far_date"):
+                    s["draft"].pop("date", None)
+                    s["draft"].pop("slot", None)
+                if (u.has("address") or u.has("pincode_only")) and self.allowed("reattempt"):
+                    if not (u.has("schedule") or u.has("reject_time")):
+                        s["draft"]["date"], s["draft"]["slot"] = out["date"], out["slot"]
+                    s["schedule_after_address"] = True     # re-confirm the booked slot at the new address
+            s.pop("asked_day_after", None)
+            self.r.events.append(("CHANGE_AFTER_DONE", {"from": out.get("action")}))
+            self.set_stage("collect", "in_progress")
+            s["focus"] = None
+            return self._collect(u, text)
+        if u.has("status_question"):
+            self.say("status_booked" if out.get("action") == "reattempt" else "already_done",
+                     summary=self._summary(out))
+            return self.r
+        if u.has("yes") or u.has("greeting") or u.has("unknown") or u.has("thanks"):
             self.say("closing_thanks")
             return self.r
         self.say("already_done", summary=self._summary(out))
@@ -485,7 +545,25 @@ class Engine:
     # -- confirmation -------------------------------------------------------------
     def _on_confirm(self, u: Understanding, text: str) -> TurnResult:
         pending = self.s.get("pending") or {}
+        if pending.get("action") == "address_update" and u.has("no_landmark") and not u.has("address") \
+                and not u.has("schedule"):
+            self.s["draft"]["landmark"] = "-"    # "no landmark" at the read-back: drop it and read back again
+            self.set_stage("collect")
+            return self._address_flow(AddressParse(), text)
         changes = self._has_new_details(u, pending)
+        if u.has("yes_but") and not changes:
+            # "yes, but not home, bring it to my office": not a yes; find out what to change
+            self.s["pending"] = None
+            self.set_stage("collect")
+            if u.has("other_place") and self.allowed("address_update"):
+                self.s["focus"] = "address"
+                if pending.get("action") == "reattempt":
+                    self.s["draft"].update({"date": pending["date"], "slot": pending["slot"]})
+                    self.s["schedule_after_address"] = True
+                self.say("ask_other_address")
+            else:
+                self.say("confirm_change")
+            return self.r
         if self._contradicts(u, pending):
             changes = True
             if pending.get("action") == "reattempt" and (u.has("address") or u.has("pincode_only")):
@@ -694,7 +772,9 @@ class Engine:
             return self.r
         if s["focus"] == "address" and self._address_in_progress() and not u.has("offtopic") and not self._has_action(u):
             # e.g. answer to "any landmark?" without address keywords
-            if u.has("yes") and len(text.split()) <= 3 and not s["draft"].get("landmark"):
+            if u.has("yes") and len(text.split()) <= 3:
+                if s["draft"].get("landmark"):
+                    return self._address_flow(AddressParse(), text)   # nothing new: read the address back again
                 self.say("ask_landmark_text")      # "yes" is an answer, not a landmark
                 return self.r
             return self._address_flow(AddressParse(landmark=self._as_landmark(text)), text)
@@ -908,6 +988,22 @@ class Engine:
                 self.say("ask_slot", date=d_h)
             s["asked"] = "slot"
             return self.r
+        d = date.fromisoformat(draft["date"])
+        if not D.slot_open(d, draft["slot"], now):
+            # "today evening" at 8 pm: the TMS would accept it, but no courier can come
+            left = [x for x in D.SLOTS if D.slot_open(d, x, now)]
+            gone = draft.pop("slot")
+            if left:
+                self.say("slot_over", slot=human_slot(gone, self.lang),
+                         options=", ".join(human_slot(x, self.lang) for x in left))
+                s["asked"] = "slot"
+                return self.r
+            draft.pop("date", None)
+            s.setdefault("excluded_dates", [])
+            if d.isoformat() not in s["excluded_dates"]:
+                s["excluded_dates"].append(d.isoformat())
+            self.say("today_over", options=_date_options(now, self.lang, s["excluded_dates"]))
+            return self.r
         s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
         self.set_stage("confirm")
         self.say("confirm_reattempt", date=human_date(date.fromisoformat(draft["date"]), self.lang),
@@ -930,7 +1026,7 @@ class Engine:
         if d == D.today_ist(now):
             hour = now.astimezone(D.IST).hour
             starts = {"morning": 9, "afternoon": 12, "evening": 16}
-            later = [x for x in ok if starts.get(x, 0) > hour]
+            later = [x for x in ok if starts.get(x, 0) > hour] or [x for x in ok if D.slot_open(d, x, now)]
             ok = later or ok[-1:]
         return ok[0]
 
@@ -941,8 +1037,10 @@ class Engine:
 
     @staticmethod
     def _as_landmark(text: str) -> str:
-        low = text.strip().lower()
-        if low in {"no", "none", "nahi", "nahi hai", "no landmark", "koi nahi", "नहीं", "இல்லை", "na", "nothing"}:
+        low = text.strip().lower().strip(" .!")
+        from .nlu import NO_LANDMARK_RE
+        if low in {"no", "none", "nahi", "nahi hai", "no landmark", "koi nahi", "नहीं", "இல்லை", "na", "nothing"} \
+                or NO_LANDMARK_RE.search(text):
             return "-"
         p = AddressParse()
         from .nlu import LANDMARK_PREFIX, LANDMARK_SUFFIX
@@ -1020,7 +1118,8 @@ class Engine:
                 self.say("ask_missing_landmark")
                 return self.r
             d["landmark"] = "-"
-        city = (self.ndr.get("address") or {}).get("city", "")
+        from .pincodes import city_for
+        city = city_for(d["pincode"], d["line1"] + " " + (text or ""), (self.ndr.get("address") or {}).get("city", ""))
         s["pending"] = {"action": "address_update", "line1": d["line1"], "landmark": d["landmark"],
                         "pincode": d["pincode"], "city": city}
         self.set_stage("confirm")
@@ -1082,8 +1181,17 @@ class Engine:
     def _execute(self, pending: dict) -> TurnResult:
         action = pending.get("action")
         try:
+            if action == "reattempt" and not D.slot_open(date.fromisoformat(pending["date"]), pending["slot"],
+                                                         self.ctx.now()):
+                self.s["pending"] = None             # the slot ran out while we waited for the "yes"
+                self.set_stage("collect")
+                self.s["draft"].update({"date": pending["date"], "slot": pending["slot"]})
+                return self._reattempt_flow(Understanding(intents=["want_it"]))
             if action == "reattempt":
-                res = self.ctx.write("reattempt", {"date": pending["date"], "slot": pending["slot"]})
+                payload = {"date": pending["date"], "slot": pending["slot"]}
+                if self.s.get("replace_booking"):
+                    payload["replaces"] = self.s["replace_booking"]    # our own booking, changed by the customer
+                res = self.ctx.write("reattempt", payload)
             elif action == "address_update":
                 res = self.ctx.write("address", {"line1": pending["line1"], "landmark": pending["landmark"],
                                                  "city": pending["city"], "pincode": pending["pincode"]})
@@ -1106,15 +1214,21 @@ class Engine:
 
         self.s["outcome"] = {**pending}
         self.s["pending"] = None
+        if action == "reattempt":
+            self.s.pop("replace_booking", None)
+            self.s["booked"] = True
         self.set_stage("done", "resolved")
         if action == "reattempt":
             d = date.fromisoformat(pending["date"])
-            key = "done_reattempt_prepaid" if str((self.ndr.get("payment_mode") or "")).lower() == "prepaid" else "done_reattempt"
+            prepaid = str((self.ndr.get("payment_mode") or "")).lower().startswith("prepaid") or self.s.get("prepaid_done")
+            key = "done_reattempt_prepaid" if prepaid else "done_reattempt"
             self.say(key, date=human_date(d, self.lang), slot=human_slot(pending["slot"], self.lang))
         elif action == "address_update":
-            self.s["current_address"] = f"{pending['line1']}, {pending.get('city', '')}".strip(", ")
+            line, city = pending["line1"], pending.get("city", "")
+            self.s["current_address"] = line if city and city.lower() in line.lower() else f"{line}, {city}".strip(", ")
             self.say("done_address")
         elif action == "prepaid":
+            self.s["prepaid_done"] = True
             link = (res or {}).get("payment_link")
             link_line = t("payment_link_line", self.lang, link=link) if link else t("payment_link_sms", self.lang)
             self.say("done_prepaid", link_line=link_line)
@@ -1122,6 +1236,13 @@ class Engine:
             self.say("done_rto")
         self._followup(action)
         return self.r
+
+    def _ship_booked(self) -> bool:
+        try:
+            ship = self.ctx.client.get_shipment(self.ctx.awb)
+        except Exception:  # noqa: BLE001
+            return False
+        return bool(ship.get("next_attempt")) and str(ship.get("status") or "").upper() == "REATTEMPT_SCHEDULED"
 
     def _followup(self, action: str) -> None:
         """A second step the customer already asked for: the day after an address change, online payment after booking."""
@@ -1146,3 +1267,8 @@ class Engine:
             s["pending"] = {"action": "prepaid"}
             self.set_stage("confirm", "in_progress")
             self.say("confirm_prepaid")
+        elif action in ("address_update", "prepaid") and not s.get("booked") and self.allowed("reattempt") \
+                and not self._ship_booked():
+            # the courier still needs a day: ask now instead of leaving the shipment without a next attempt
+            s["asked_day_after"] = True
+            self.say("ask_day_after", options=_date_options(self.ctx.now(), self.lang, s.get("excluded_dates")))

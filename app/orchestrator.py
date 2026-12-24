@@ -87,20 +87,20 @@ class LedgerCtx(TMSCtx):
         row.attempts = (row.attempts or 0) + 1
         row.updated_at = utcnow()
         add_event(self.s, self.conv, self.awb, "TMS_WRITE_REQUESTED", {"action": action, "payload": payload, "key": key})
-        self.s.flush()
+        self.s.commit()     # never hold the database write lock while we wait on the TMS
         try:
             body = super().write(action, payload)
         except Exception as exc:
             row.status = "failed"
             row.response = {"error": str(exc)[:300], "code": getattr(exc, "code", None)}
             add_event(self.s, self.conv, self.awb, "TMS_WRITE_FAILED", {"action": action, "error": str(exc)[:300]})
-            self.s.flush()
+            self.s.commit()
             raise
         row.status = "ok"
         row.response = {k: v for k, v in body.items() if not k.startswith("_")}
         add_event(self.s, self.conv, self.awb, "TMS_WRITE_OK",
                   {"action": action, "attempts": body.get("_attempts"), "recovered_by_readback": body.get("_recovered")})
-        self.s.flush()
+        self.s.commit()
         return body
 
 
@@ -192,6 +192,7 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
             s.add(Message(conversation_id=conv.id, sender="customer", text=text, created_at=now))
             conv.last_customer_at = now
             add_event(s, conv, conv.awb, "MESSAGE_RECEIVED", {"chars": len(text)})
+            s.commit()     # keep the message even if the TMS is slow, and free the write lock for other chats
             if conv.status == "human":
                 # an ops agent has taken over, but STOP is the customer's right whoever is talking: opt out now
                 if not understand(text, conv.language or "en").has("stop"):
@@ -203,6 +204,7 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
                 if conv.phone_hash and not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
                     s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
                 conv.status = "opted_out"
+                conv.state = {**(conv.state or {}), "stage": "opted_out", "optout_pending": True}
                 return []
             key = api_key or _key_for(conv)
             if not key:
@@ -337,12 +339,45 @@ def retry_write(conv_id: str) -> dict:
         return {"status": conv.status, "messages": replies}
 
 
+def retry_optout(conv_id: str) -> bool:
+    """A STOP we could not send to the TMS (it was down). Locally the customer is already silenced."""
+    with _lock(conv_id), session_scope() as s:
+        conv = s.get(Conversation, conv_id)
+        state = dict(conv.state or {})
+        if not state.get("optout_pending"):
+            return True
+        key = _key_for(conv)
+        if not key:
+            return False
+        state["optout_retries"] = state.get("optout_retries", 0) + 1
+        state["last_write_retry"] = utcnow().timestamp()
+        try:
+            LedgerCtx(client_for(key), conv, s).write("opt-out", {})
+        except Exception as exc:  # noqa: BLE001
+            conv.state = state
+            if state["optout_retries"] == 6:
+                add_event(s, conv, conv.awb, "OPT_OUT_RETRY_GAVE_UP", {"error": str(exc)[:200]})
+            return False
+        state.pop("optout_pending", None)
+        conv.state = state
+        add_event(s, conv, conv.awb, "TMS_OPT_OUT", {"retried": state["optout_retries"]})
+        return True
+
+
 def retry_tick(min_gap_s: int = 120) -> int:
     now = utcnow().timestamp()
     with session_scope() as s:
         ids = [c.id for c in s.query(Conversation).filter_by(status="write_pending").all()
                if now - (c.state or {}).get("last_write_retry", 0) >= min_gap_s]
+        stops = [c.id for c in s.query(Conversation).filter_by(status="opted_out").all()
+                 if (c.state or {}).get("optout_pending") and (c.state or {}).get("optout_retries", 0) < 30
+                 and now - (c.state or {}).get("last_write_retry", 0) >= min_gap_s]
     done = 0
+    for cid in stops:
+        try:
+            done += bool(retry_optout(cid))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("opt-out retry failed: %s", str(exc)[:120])
     for cid in ids:
         try:
             if retry_write(cid)["status"] != "write_pending":
@@ -512,37 +547,50 @@ def _aware(dt: datetime | None) -> datetime | None:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def poll_once(api_key: str, max_new: int | None = None) -> int:
-    """Walks the NDR feed (newest first) and starts a conversation for each new NDR.
+_sweep_cursor: dict[str, int] = {}
 
-    Stops at the first page with nothing new, and skips NDRs older than POLL_MAX_AGE_H, so a cycle
-    costs one or two requests instead of re-walking all 40 pages against the 30/min limit."""
+
+def poll_once(api_key: str, max_new: int | None = None, sweep_pages: int = 3) -> int:
+    """Reads the NDR feed and starts a conversation for each NDR we have not seen.
+
+    The feed is not sorted by time and new NDRs are appended at the end, so each cycle reads the first
+    page (for the total), the last two pages (where new NDRs land), and the next few pages of a rolling
+    sweep, so that every page is read every few cycles. Newest attempts are contacted first. A cycle costs
+    at most 1 + 2 + sweep_pages requests against the 30/min limit."""
     tenant = tenant_of(api_key)
     remember_key(api_key)
     client = client_for(api_key)
-    started = 0
     limit = max_new or settings.poll_max_new_per_cycle
     cutoff = utcnow() - timedelta(hours=settings.poll_max_age_h)
-    page: int | None = 1
-    while page:
-        data = client.list_ndrs("open", page, 50)
-        fresh_on_page = 0
-        for ndr in data.get("data", []):
-            at = _parse_ts(ndr.get("attempted_at"))
-            if at and at < cutoff:
+    per = 50
+    first = client.list_ndrs("open", 1, per)
+    total = int(first.get("total") or len(first.get("data") or []))
+    last = max(1, -(-total // per))
+    pages = {1: first}
+    wanted = [p for p in (last, last - 1) if p > 1]
+    middle = list(range(2, max(2, last - 1)))
+    if middle:
+        cur = _sweep_cursor.get(tenant, 0) % len(middle)
+        wanted += [middle[(cur + i) % len(middle)] for i in range(min(sweep_pages, len(middle)))]
+        _sweep_cursor[tenant] = cur + sweep_pages
+    for p in dict.fromkeys(wanted):
+        try:
+            pages[p] = client.list_ndrs("open", p, per)
+        except Exception as exc:  # noqa: BLE001 - the next cycle reads it again
+            log.warning("ndr page %s failed: %s", p, str(exc)[:120])
+    items = [n for d in pages.values() for n in (d.get("data") or [])]
+    items = [n for n in items if not ((_parse_ts(n.get("attempted_at")) or utcnow()) < cutoff)]
+    items.sort(key=lambda n: _parse_ts(n.get("attempted_at")) or utcnow(), reverse=True)
+    started = 0
+    for ndr in items:
+        with session_scope() as s:
+            if s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
                 continue
-            with session_scope() as s:
-                if s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
-                    continue
-                s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))
-            fresh_on_page += 1
-            start_conversation(ndr, api_key, source="poller")
-            started += 1
-            if started >= limit:
-                return started
-        if not fresh_on_page:
+            s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))
+        start_conversation(ndr, api_key, source="poller")
+        started += 1
+        if started >= limit:
             break
-        page = data.get("next_page")
     return started
 
 

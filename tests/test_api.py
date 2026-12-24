@@ -111,10 +111,12 @@ def test_handback_restarts_clean_and_answers_latest_query(env):
     c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"})
     c.post(f"/api/ops/conversations/{cid}/messages", json={"agent": "fatima", "text": "Hi, checking for you"})
     send(c, cid, "hello?")
-    send(c, cid, "actually deliver on thursday evening")  # the customer's real query
+    from app.agent import dates as D
+    day = D.allowed_dates()[-1]                            # a day that is open whatever the clock says
+    send(c, cid, f"actually deliver on {day.strftime('%A').lower()} evening")  # the customer's real query
     r = c.post(f"/api/ops/conversations/{cid}/release").json()
     reply = r["messages"][0]["text"].lower()
-    assert ("thu" in reply or "guru" in reply) and ("evening" in reply or "shaam" in reply)
+    assert day.strftime("%a").lower() in reply and ("evening" in reply or "shaam" in reply)
     assert "morning" not in reply and "subah" not in reply   # old draft not replayed
     assert not fake.writes or all(w["action"] != "reattempt" for w in fake.writes)  # still asks to confirm
 
@@ -195,3 +197,36 @@ def test_stop_during_desk_takeover_still_opts_out(env):
     status = detail.get("status") or detail.get("conversation", {}).get("status")
     assert status == "opted_out"
     assert fake.count("opt-out") >= 1
+
+
+def test_stop_while_tms_down_is_sent_later(env):
+    c, fake = env
+    cid = start(c, "AWB0")["conversation_id"]
+    fake.p500, fake.p_lost = 1.0, 0.0                    # the TMS is down when the customer says STOP
+    send(c, cid, "STOP")
+    assert fake.ships["AWB0"]["opted_out"] is not True
+    fake.p500 = 0.0
+    orchestrator.retry_tick(min_gap_s=0)
+    assert fake.ships["AWB0"]["opted_out"] is True and fake.count("opt-out", "AWB0") == 1
+    orchestrator.retry_tick(min_gap_s=0)
+    assert fake.count("opt-out", "AWB0") == 1           # sent once, not again
+
+
+def test_poller_finds_new_ndrs_on_the_last_page(env, monkeypatch):
+    from datetime import datetime, timezone
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    now = datetime.now(timezone.utc).isoformat()
+    for i in range(10, 140):                              # 130 more NDRs: three pages, new ones appended at the end
+        awb = f"AWB{i}"
+        n = {"ndr_id": f"N{i}", "awb": awb, "brand": "Plum", "reason_code": "CUSTOMER_NOT_REACHABLE", "status": "open",
+             "payment_mode": "COD", "cod_amount": 1, "attempted_at": now,
+             "customer": {"name": "A", "phone": f"9{i:09d}"}, "address": {"line1": "1", "city": "Delhi", "pincode": "110033"}}
+        fake.ndrs[awb] = n
+        fake.ships[awb] = {"awb": awb, "status": "NDR", "next_attempt": None, "opted_out": False, "payment_mode": "COD"}
+    monkeypatch.setattr(settings, "poll_max_new_per_cycle", 500)
+    seen = sum(orchestrator.poll_once("test-key") for _ in range(3))
+    assert seen >= 130
+    fake.ndrs["AWB999"] = {**fake.ndrs["AWB139"], "ndr_id": "N999", "awb": "AWB999"}
+    fake.ships["AWB999"] = {**fake.ships["AWB139"], "awb": "AWB999"}
+    assert orchestrator.poll_once("test-key") == 1          # the newest one, on the last page, in one cycle

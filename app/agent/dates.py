@@ -56,6 +56,18 @@ def resolve_day(ref: DayRef, now: datetime | None = None) -> date | None:
     return None
 
 
+SLOT_END_HOUR = {"morning": 12, "afternoon": 16, "evening": 20}
+
+
+def slot_open(d: date, slot: str, now: datetime | None = None) -> bool:
+    """A slot today can be booked until an hour before it ends; the courier needs time to get there."""
+    now = now or datetime.now(timezone.utc)
+    if d != today_ist(now):
+        return d > today_ist(now)
+    local = now.astimezone(IST)
+    return local.hour + local.minute / 60 < SLOT_END_HOUR.get(slot, 20) - 1
+
+
 def check_date(d: date, now: datetime | None = None) -> tuple[bool, str | None, date | None]:
     """Returns (ok, problem, suggestion). problem is one of past, sunday, too_far."""
     t = today_ist(now)

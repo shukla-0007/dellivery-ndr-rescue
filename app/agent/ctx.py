@@ -58,6 +58,9 @@ class TMSCtx:
         if action == "reattempt" and status == "REATTEMPT_SCHEDULED" and nxt:
             if nxt.get("date") == payload["date"] and nxt.get("slot") == payload["slot"]:
                 return {**ship, "_already": True}
+            rep = payload.get("replaces") or {}
+            if rep.get("date") == nxt.get("date") and rep.get("slot") == nxt.get("slot"):
+                return None        # the customer is moving the booking we made, and it is still the one on file
             raise AlreadyActioned("reattempt", {"date": nxt.get("date"), "slot": nxt.get("slot")})
         return None
 

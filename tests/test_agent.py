@@ -450,3 +450,61 @@ def test_stranger_on_a_wrong_number_cannot_return_the_parcel():
     c.say("bhej do wapas, mujhe nahi chahiye")
     c.say("haan")
     assert c.writes == [] and c.state["stage"] == "closed"
+
+
+def test_hindi_dont_send_back_is_not_stop():
+    c = Convo(reason="CUSTOMER_REFUSED", lang="hi")
+    c.say("वापस मत भेजो, मुझे कुर्ता चाहिए")
+    c.say("आज मत भेजो, कल दोपहर में भेजना")
+    c.say("हाँ")
+    assert c.writes == ["reattempt"] and not c.fake.ships["AWB1"]["opted_out"]
+
+
+def test_stop_inside_a_sentence_wins_over_yes():
+    for text in ["thanks. now STOP", "haan ab stop karo messages", "STOP, I will not take this parcel", "S.T.O.P",
+                 "मुझे अब मैसेज करना बंद करो", "messages band kar do"]:
+        c = Convo()
+        c.say("can I pay online?")
+        c.say(text)
+        assert c.writes == ["opt-out"], text
+
+
+def test_change_after_booking_moves_the_booking():
+    c = Convo()
+    c.say("tomorrow evening")
+    c.say("yes")
+    r = c.say("actually make it wednesday morning")
+    assert "Wed, 23 Dec" in r[0] and c.writes == ["reattempt"]
+    c.say("yes")
+    assert c.fake.ships["AWB1"]["next_attempt"] == {"date": "2026-12-23", "slot": "morning"}
+    assert "Wed, 23 Dec" in c.say("when is it coming?")[0]
+    c.say("talk to a human")
+    assert c.state["stage"] == "handoff"
+
+
+def test_cancel_after_booking_needs_confirmation():
+    c = Convo()
+    c.say("tomorrow evening")
+    c.say("yes")
+    c.say("cancel it, I don't want it")
+    assert c.writes == ["reattempt"]
+    c.say("yes")
+    assert c.writes == ["reattempt", "rto"]
+
+
+def test_day_is_asked_after_an_address_change():
+    c = Convo(reason="ADDRESS_ISSUE")
+    c.say("new address: Flat 12, Green Park Society, Baner Road, Pune 411045")
+    c.say("no landmark")
+    r = c.say("yes")
+    assert "Which day" in r[-1]
+    c.say("tomorrow evening")
+    c.say("yes")
+    assert c.writes == ["address", "reattempt"]
+
+
+def test_slot_that_is_over_is_not_booked():
+    late = datetime(2026, 12, 24, 14, 48, tzinfo=timezone.utc)   # Thu 20:18 IST
+    c = Convo(now=late)
+    r = c.say("today evening please")
+    assert "too late" in r[0] and not c.writes
