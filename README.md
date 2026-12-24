@@ -72,7 +72,7 @@ Open http://localhost:8000/ops, press "New demo NDR", then "Create and open chat
 ```bash
 source .venv/bin/activate                                   # the commands below need the venv that dev.sh made
 bash scripts/check.sh                                       # everything below, as CI runs it
-pytest -q                                                   # 125 tests: TMS faults, agent flows, guards, ops actions, API hooks
+pytest -q                                                   # 127 tests: TMS faults, agent flows, guards, ops actions, API hooks
 python -m eval.run_eval                                     # 300 sample conversations
 python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
 python -m eval.build_adversarial && python -m eval.build_novel   # regenerate the sets below

@@ -719,8 +719,11 @@ class Engine:
         elif act == "rto":
             words |= {"return", "returned", "cancel", "cancelled", "it", "back", "wapas", "vapas", "kar", "do", "वापस", "कर",
                       "दो", "रद्द", "cancel", "திருப்பி", "அனுப்புங்க", "அனுப்பிடுங்க", "கேன்சல்", "பண்ணுங்க", "ok"}
+        elif act == "reattempt" and pending.get("date"):
+            d = date.fromisoformat(pending["date"])
+            words |= {str(d.day), f"{d.day}th", f"{d.day}st", f"{d.day}nd", f"{d.day}rd"}
         elif act == "prepaid":
-            words |= {"online", "prepaid", "link", "pay", "payment", "send", "ऑनलाइन", "लिंक", "ஆன்லைன்", "லிங்க்"}
+            words |= {"switch", "it", "online", "prepaid", "link", "pay", "payment", "send", "ऑनलाइन", "लिंक", "ஆன்லைன்", "லிங்க்"}
         return {w for w in words if w}
 
     def _changes_pending_write(self, u: Understanding, out: dict, text: str) -> bool:
@@ -787,8 +790,8 @@ class Engine:
         if u.has("reject_time") or u.has("far_date"):
             return True
         if pending.get("action") == "reattempt":
-            if u.slot and u.slot != pending.get("slot"):
-                return True
+            if u.slot and u.slot not in ("any", pending.get("slot")):
+                return True                          # "yes any time" keeps the slot we read back
             if u.day:
                 d = D.resolve_day(u.day, self.ctx.now())
                 return bool(d and d.isoformat() != pending.get("date"))

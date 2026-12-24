@@ -269,7 +269,7 @@ _YES_FILLER = {
     "भेज", "भेजो", "भेजिए", "देना", "को", "में", "पर", "पे", "आना", "आइए", "हो", "गया", "शुक्रिया", "पक्का", "अच्छा",
     "ஆமாம்", "ஆம்", "ஆமா", "சரி", "சரிங்க", "சரிதான்", "ஓகே", "நன்றி", "பண்ணுங்க", "செய்யுங்க", "கரெக்ட்", "உறுதி",
     "கொண்டு", "வாங்க", "அனுப்புங்க", "அன்று", "அப்போ", "தான்", "ரொம்ப", "நல்லது", "ஓக்கே", "பண்ணிடுங்க",
-    "any", "anytime", "whenever", "koi", "bhi", "looks", "by", "main", "mai", "ghar", "rahunga", "rahungi", "rahenge",
+    "any", "anytime", "whenever", "koi", "bhi", "looks", "aa", "jao", "jaiye", "aajao", "aaja", "आ", "जाओ", "जाइए", "வாங்க", "by", "main", "mai", "ghar", "rahunga", "rahungi", "rahenge",
     "मैं", "घर", "रहूँगा", "रहूंगा", "रहूँगी", "रहूंगी", "வீட்ல", "இருப்பேன்", "இருப்போம்", "be", "there", "here",
     "s", "ll", "m", "re", "d", "ve", "aama", "aamaa", "aam", "aamam", "sari", "seri", "saringa", "ok", "correct", "da", "nga",
 }
@@ -294,8 +294,10 @@ def plain_yes(text: str, extra_ok: set[str] | None = None, require_yes: bool = T
         return False
     ok = _YES_FILLER | (extra_ok or set())
     for w in re.split(r"[\s,.!;:()\-_'\"🙏😊👍👌🏻🏼🏽❤️✅]+", t):
-        if not w or w in ok or re.fullmatch(r"\d{1,4}(?:am|pm|st|nd|rd|th)?", w):
+        if not w or w in ok or re.fullmatch(r"\d{1,2}(?:am|pm)", w):
             continue
+        if re.fullmatch(r"\d{1,4}(?:st|nd|rd|th)?", w):
+            return False                # "yes 26" to a read-back for the 22nd: a number we didn't read back is not a yes
         if extract_day(w) or extract_slot(w) or re.fullmatch(r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*", w) and w[:3] in MONTHS and w not in _NOT_MONTHS or w in NATIVE_MONTHS:
             continue
         return False
@@ -337,6 +339,11 @@ def restates(text: str, action: str) -> bool:
     if re.search(r"\b(?:never|didn'?t|did not|not|nahi|nhi)\s+(?:said|say|bola|kaha|told)\b|\b(?:who|kisne)\s+(?:said|bola|kaha)\b|"
                  r"\bmaine\s+(?:kab|nahi|nhi)\s+(?:bola|kaha)|(?:नहीं|कब)\s*(?:कहा|बोला)|யார்\s*சொன்ன|சொல்லல", t):
         return False                    # "I never said I don't want it", "maine nahi bola nahi chahiye"
+    if action == "rto" and (re.search(r"\b(?:didn'?t|did not|never|not|don'?t|won'?t)\W+(?:\w+\W+){0,2}?(?:cancel\w*|return\w*)\b", t)
+                            or re.search(r"\bcancel\w*\b.*\breturn|\breturn\w*\b.*\bcancel", t)
+                            or re.search(r"(?:கேன்சல்|ரிட்டர்ன்)\S*\s*(?:\S+\s*)?(?:இல்ல|வேண்டாம்|வேணாம்)", t)
+                            or re.search(r"(?:वापस|रिटर्न|कैंसल)\S*\s*(?:\S+\s*)?(?:नहीं|मत)|(?:रिटर्न|वापसी)\s*(?:कैंसल|रद्द)", t)):
+        return False                    # "I didn't cancel", "cancel the return", "return cancel kar do", "கேன்சல் பண்ணவே இல்ல"
     if action == "rto" and _RESTATE_NEG_RETURN.search(t):
         return False                    # "I don't want it returned", "don't want to cancel", "वापस नहीं चाहिए"
     ok = _YES_WORDS_ONLY | _RESTATE_WORDS.get(action, set())

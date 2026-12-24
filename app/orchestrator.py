@@ -218,11 +218,12 @@ def handle_customer_message(conv_id: str, text: str, api_key: str | None = None)
     text = (text or "").replace("\x00", " ").strip()[:1000]
     if not text:
         return []
+    arrived = utcnow()            # taken before the lock: a double tap arrives before the first reply exists
     with tms_budget(settings.turn_budget_s):
-        return _handle_customer_message(conv_id, text, api_key)
+        return _handle_customer_message(conv_id, text, api_key, arrived)
 
 
-def _handle_customer_message(conv_id: str, text: str, api_key: str | None = None) -> list[str]:
+def _handle_customer_message(conv_id: str, text: str, api_key: str | None = None, arrived: datetime | None = None) -> list[str]:
     with _lock(conv_id):
         with session_scope() as s:
             conv = s.get(Conversation, conv_id)
@@ -231,8 +232,13 @@ def _handle_customer_message(conv_id: str, text: str, api_key: str | None = None
             now = utcnow()
             prev = (s.query(Message).filter_by(conversation_id=conv.id, sender="customer")
                     .order_by(Message.id.desc()).first())
-            dup = prev is not None and prev.text == text and _aware(prev.created_at) and \
-                (now - _aware(prev.created_at)).total_seconds() < 15
+            dup = False
+            if prev is not None and prev.text == text and arrived is not None:
+                # a repeat is a duplicate only if it arrived before we had answered the first one (a double tap or a
+                # resend while we were busy); "yes" then "yes" to two different questions are two real answers
+                reply = (s.query(Message).filter(Message.conversation_id == conv.id, Message.sender != "customer",
+                                                 Message.id > prev.id).order_by(Message.id).first())
+                dup = reply is None or _aware(reply.created_at) > _aware(arrived)
             if dup:
                 # the same message delivered twice (a double tap, a webhook retry): answered once, never twice
                 add_event(s, conv, conv.awb, "DUPLICATE_MESSAGE_IGNORED", {"chars": len(text)})

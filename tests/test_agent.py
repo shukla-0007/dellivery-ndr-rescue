@@ -751,3 +751,22 @@ def test_retest5_smaller_items():
     c.say("yes")
     r = c.say("so when is my money coming back?")
     assert "nothing to refund" in r[0]
+
+
+def test_retest6_negated_return_numbers_and_more_yeses():
+    for reply in ["I never cancelled anything", "please cancel the return", "return ko cancel kar do", "I did not return it"]:
+        c = Convo("CUSTOMER_REFUSED")
+        c.say("I don't want it")
+        c.say(reply)
+        assert not c.writes, reply
+    c = Convo()
+    c.say("tomorrow evening")             # Tue 22 Dec
+    c.say("yes 24")
+    assert not c.writes
+    for opener, reply, reason in [("tomorrow evening", "haan aa jao", "CUSTOMER_NOT_REACHABLE"),
+                                  ("tomorrow evening", "yes any time", "CUSTOMER_NOT_REACHABLE"),
+                                  ("I want to pay online", "yes switch it", "COD_NOT_READY")]:
+        c = Convo(reason)
+        c.say(opener)
+        c.say(reply)
+        assert c.writes, reply

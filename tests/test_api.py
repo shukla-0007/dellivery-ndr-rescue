@@ -342,6 +342,17 @@ def test_the_same_message_twice_at_once_is_answered_once(env):
     c, fake = env
     fake.p500 = fake.p_lost = 0.0
     cid = start(c, "AWB0")["conversation_id"]
+    arrived = db.utcnow()                           # both taps arrive before the first reply is stored
     send(c, cid, "I never ordered this. Cancel it.")
-    assert send(c, cid, "I never ordered this. Cancel it.") == []
+    assert orchestrator._handle_customer_message(cid, "I never ordered this. Cancel it.", None, arrived) == []
     assert fake.count("rto", "AWB0") == 0
+
+
+def test_yes_then_yes_to_two_questions_are_both_answered(env):
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    cid = start(c, "AWB2")["conversation_id"]
+    send(c, cid, "H 4, Model Town, near park, 110009, come day after tomorrow evening")
+    send(c, cid, "yes")
+    r = send(c, cid, "yes")
+    assert r and fake.count("reattempt", "AWB2") == 1
