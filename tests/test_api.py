@@ -73,6 +73,9 @@ def test_ops_console_takeover_metrics_timeline(env):
     cid = d["conversation_id"]
     send(c, cid, "Send me a UPI link, I will pay now")
     send(c, cid, "Yes, correct")
+    assert c.get(f"/api/ops/conversations/{cid}").json()["status"] == "in_progress"   # paid online, still needs a day
+    send(c, cid, "tomorrow evening")
+    send(c, cid, "yes")
     lst = c.get("/api/ops/conversations?status=resolved").json()
     assert any(i["id"] == cid for i in lst["items"])
     det = c.get(f"/api/ops/conversations/{cid}").json()
@@ -156,7 +159,7 @@ def test_ops_can_write_outcome_and_promises_are_blocked(env):
     r = c.post(f"/api/ops/conversations/{cid}/action", json={"agent": "fatima", "action": "address", "line1": "H 4, Model Town",
                                                          "landmark": "park", "pincode": "110009"})
     assert r.status_code == 200, r.text
-    assert fake.count("address", "AWB2") == 1 and r.json()["status"] == "resolved"
+    assert fake.count("address", "AWB2") == 1 and r.json()["status"] in ("resolved", "in_progress")
 
 
 def test_failed_write_is_retried_later(env, monkeypatch):
@@ -168,7 +171,7 @@ def test_failed_write_is_retried_later(env, monkeypatch):
     assert c.get(f"/api/ops/conversations/{cid}").json()["status"] == "write_pending"
     fake.p500 = 0.0                                      # back up
     out = c.post(f"/api/ops/conversations/{cid}/retry-write").json()
-    assert out["status"] == "resolved" and fake.count("payment-mode", "AWB1") == 1
+    assert out["status"] in ("resolved", "in_progress") and fake.count("payment-mode", "AWB1") == 1
 
 
 def test_metrics_include_first_contact_and_rto_rate(env):
@@ -284,3 +287,51 @@ def test_two_desk_users_cannot_overwrite_each_other(env):
     assert fake.ships["AWB0"]["next_attempt"]["slot"] == "evening"
     r = c.post(url, json={"agent": "b", "action": "reattempt", "replaces": {"date": d, "slot": "evening"}, "date": d, "slot": "morning"})
     assert r.status_code == 200 and fake.ships["AWB0"]["next_attempt"]["slot"] == "morning"
+
+
+def test_stop_closes_the_other_open_chat_on_the_same_shipment(env):
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    a = start(c, "AWB3")["conversation_id"]
+    b = start(c, "AWB3")["conversation_id"]          # eval chats can share an AWB
+    send(c, a, "please stop messaging me")
+    now = db.utcnow()
+    assert orchestrator.reminder_tick(now + timedelta(seconds=settings.reminder_after_s + 5)) == 0
+    assert c.get(f"/api/ops/conversations/{b}").json()["status"] == "opted_out"
+
+
+def test_answered_the_reminder_then_silent_goes_to_desk(env):
+    c, fake = env
+    cid = start(c, "AWB0")["conversation_id"]
+    now = db.utcnow()
+    orchestrator.reminder_tick(now + timedelta(seconds=settings.reminder_after_s + 5))
+    with db.session_scope() as s:                     # the customer answers after the reminder; we reply
+        conv = s.get(db.Conversation, cid)
+        conv.last_customer_at = now + timedelta(seconds=settings.reminder_after_s + 10)
+        conv.last_agent_at = now + timedelta(seconds=settings.reminder_after_s + 11)
+    orchestrator.reminder_tick(now + timedelta(seconds=settings.reminder_after_s + settings.handoff_after_s + 60))
+    assert c.get(f"/api/ops/conversations/{cid}").json()["status"] == "needs_ops"
+
+
+def test_hook_text_is_capped_and_nul_is_dropped(env):
+    c, fake = env
+    cid = start(c, "AWB0")["conversation_id"]
+    r = c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "7" * 25000})
+    assert r.status_code == 200
+    r = c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "tomorrow\x00 evening\nplease"})
+    assert r.status_code == 200
+    det = c.get(f"/api/ops/conversations/{cid}").json()
+    assert max(len(m["text"]) for m in det["messages"] if m["sender"] == "customer") <= 1000
+
+
+def test_awb_with_symbols_does_not_open_another_shipment(env):
+    c, fake = env
+    r = c.post("/api/eval/conversations", json={"awb": "#", "tms_api_key": "test-key"})
+    assert r.status_code in (404, 502)
+
+
+def test_eval_chat_marks_the_ndr_as_seen(env):
+    c, fake = env
+    start(c, "AWB1")
+    with db.session_scope() as s:
+        assert s.query(db.SeenNdr).filter_by(ndr_id="N1").first()

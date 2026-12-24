@@ -18,12 +18,15 @@ import json
 import logging
 import random
 import threading
+import contextlib
+import contextvars
 import time
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 import httpx
+from urllib.parse import quote
 
 log = logging.getLogger("tms")
 
@@ -146,6 +149,20 @@ def _verify(action: str, payload: dict, shipment: dict) -> bool:
 # ---------------------------------------------------------------------------
 # Client
 # ---------------------------------------------------------------------------
+_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("tms_deadline", default=None)
+
+
+@contextlib.contextmanager
+def tms_budget(seconds: float):
+    """All TMS calls inside share one time budget (one hook call must answer in about 20 s, even if the TMS hangs).
+    When it runs out, no new request is sent: the caller gets TMSUnavailable, so a write is held, never guessed."""
+    tok = _DEADLINE.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(tok)
+
+
 class TMSClient:
     def __init__(self, api_key: str, base_url: str, *, rate_per_minute: int = 28, timeout: float = 10.0,
                  max_attempts: int = 6, http: httpx.Client | None = None,
@@ -173,12 +190,16 @@ class TMSClient:
         return min(4.0, 0.4 * (2 ** attempt)) * (0.5 + random.random() / 2)
 
     def _send(self, method: str, path: str, body: dict | None, idem_key: str | None) -> httpx.Response:
+        deadline = _DEADLINE.get()
+        kw = {}
+        if deadline is not None:
+            left = deadline - time.monotonic()
+            if left < 1.0:
+                raise TMSUnavailable(f"{method} {path}: out of time for this request")
+            kw["timeout"] = min(left, 8.0)
         self.limiter.acquire()
         t0 = time.monotonic()
-        try:
-            resp = self.http.request(method, self.base_url + path, json=body, headers=self._headers(idem_key))
-        finally:
-            pass
+        resp = self.http.request(method, self.base_url + path, json=body, headers=self._headers(idem_key), **kw)
         if self.on_call:
             try:
                 self.on_call({"method": method, "path": path, "status": resp.status_code,
@@ -248,12 +269,12 @@ class TMSClient:
             page = data.get("next_page")
 
     def get_ndr(self, awb: str) -> dict | None:
-        data = self._get(f"/v1/ndr?awb={awb}")
-        items = data.get("data") or []
+        data = self._get(f"/v1/ndr?awb={quote(awb, safe='')}")
+        items = [i for i in (data.get("data") or []) if str(i.get("awb")) == awb]   # "#" or "&" must not match another
         return items[0] if items else None
 
     def get_shipment(self, awb: str, max_attempts: int | None = None) -> dict:
-        return self._get(f"/v1/shipments/{awb}", max_attempts)
+        return self._get(f"/v1/shipments/{quote(awb, safe='')}", max_attempts)
 
     def check_pincode(self, pincode: str) -> dict:
         if pincode in self._pincode_cache:
@@ -267,7 +288,7 @@ class TMSClient:
         # salt: set when the same outcome is written again after a different one (address A, B, then A again),
         # so the TMS doesn't replay the first response from its idempotency cache instead of applying it
         key = make_idempotency_key(self.api_key, awb, action, {**payload, "_g": salt} if salt else payload)
-        path = f"/v1/shipments/{awb}/{action}"
+        path = f"/v1/shipments/{quote(awb, safe='')}/{action}"
         last: Exception | None = None
         ambiguous = False
         for attempt in range(self.max_attempts):

@@ -49,7 +49,7 @@ def detect_language(text: str, fallback: str = "en") -> str:
     tam = sum(1 for w in words if w in TA_ROMAN_WORDS)
     if tam >= 2 or (tam >= 1 and fallback == "ta"):
         return "ta"
-    hing = sum(1 for w in words if w in HINGLISH_WORDS)
+    hing = sum(1 for w in words if w in HINGLISH_WORDS or re.fullmatch(r"\w{2,}(?:unga|ungi|enge|ega|egi|oge|ogi|iye|iyega|wala|wali|rahe|raha|rahi)", w))
     eng = sum(1 for w in words if w in EN_WORDS)
     if hing == 0 and eng == 0:
         return fallback
@@ -66,7 +66,7 @@ def roman_language_switch(text: str, current: str) -> str | None:
     Returns the new language, or None to stay. Script changes (Devanagari, Tamil) are handled by
     detect_language and always win."""
     words = re.findall(r"[a-z]+", text.lower())
-    hing = sum(1 for w in words if w in HINGLISH_WORDS)
+    hing = sum(1 for w in words if w in HINGLISH_WORDS or re.fullmatch(r"\w{2,}(?:unga|ungi|enge|ega|egi|oge|ogi|iye|iyega|wala|wali|rahe|raha|rahi)", w))
     eng = sum(1 for w in words if w in EN_WORDS)
     if current == "en" and hing >= 2 and hing > eng:
         return "hinglish"
@@ -93,8 +93,14 @@ def _has(text: str, patterns: list[str]) -> bool:
 # Lexicons
 # ---------------------------------------------------------------------------
 STOP_EXACT = {"stop", "stop.", "stop!", "unsubscribe", "opt out", "optout", "opt-out", "band karo", "बंद करो",
-              "रुको", "stop all", "end", "cancel messages", "நிறுத்து", "நிறுத்துங்கள்", "ஸ்டாப்", "स्टॉप"}
+              "रुको", "stop all", "end", "cancel messages", "நிறுத்து", "நிறுத்துங்கள்", "ஸ்டாப்", "स्टॉप",
+              "போதும்", "போதும் போதும்", "opt me out", "please opt me out", "unsubscribe me", "बस करो", "bas karo"}
 STOP_PATTERNS = [
+    # a bare stop with only filler around it: "yes stop", "actually stop", "I said stop", "thanks stop", "wait stop"
+    r"^\W*(?:(?:yes|yeah|ok|okay|actually|i said|i told you|told you|hey|hi|thanks|thank you|wait|just|please|pls|now|"
+    r"bas|bhai|yaar|sir|madam|again|already|i say|i'm saying|haan|nahi|no)\W+){1,3}stop\W*(?:it|now|please|pls|already|"
+    r"this|that|na|bhai|yaar)?\W*$",
+    r"\bopt me out\b", r"\bopt(?:-|\s)?out\b(?!\s+(?:of\s+)?(?:cod|cash))",
     r"^\W*(?:please|pls|plz|kindly|just|ok|okay|bas|bhai)?\W*stop\W*(?:it|now|this|that|pls|please|plz|already|bhai|yaar)?\W*(?:please|pls|plz|now)?\W*$",
     r"^\W*stop\s+(?:it|this|all this|these|everything)\b", r"\bno more (?:messages|msgs|texts|whatsapp|sms)\b",
     r"\b(?:remove|delete|take)\s+(?:my|this)\s+(?:phone\s+)?(?:number|no\.?|contact)\s+(?:off|from)\b",
@@ -244,6 +250,52 @@ YES_PATTERNS = [
     r"^हाँ", r"^हां", r"^जी", r"सही है", r"ठीक है", r"बिल्कुल", r"^ओके",
     r"^ஆம்", r"^ஆமா", r"சரி", r"ஓகே", r"உறுதி",
 ]
+# a read-back is written only on a PLAIN yes: the whole message is yes / politeness / filler / day and time words.
+# A question, a "but", or any other content means it is not (yet) a yes.
+_YES_FILLER = {
+    "y", "yy", "yes", "yess", "yeah", "yea", "yep", "yup", "ya", "yah", "ok", "okk", "okay", "okey", "k", "sure", "correct",
+    "right", "confirm", "confirmed", "done", "fine", "perfect", "great", "good", "cool", "absolutely", "definitely", "alright",
+    "all", "that", "that's", "thats", "its", "it's", "it", "is", "this", "works", "work", "sounds", "go", "ahead", "please",
+    "pls", "plz", "thanks", "thank", "you", "u", "ty", "thx", "do", "book", "deliver", "send", "bring", "come", "then", "the",
+    "on", "at", "in", "for", "between", "and", "me", "to", "will", "be", "home", "i", "am", "i'll", "i'm", "there", "of",
+    "course", "exactly", "very", "much", "so", "fix", "same", "time", "day", "slot", "address", "delivery", "parcel",
+    "order", "it", "a", "lot", "boss", "sir", "madam", "mam", "maam", "bro", "bhai", "dear", "yes,", "hmm", "hm",
+    "haan", "han", "haa", "ha", "hn", "hnji", "hanji", "haanji", "ji", "theek", "thik", "sahi", "bilkul", "chalega",
+    "ho", "gaya", "hai", "h", "he", "kar", "karo", "kardo", "kar do", "dijiye", "dena", "de", "do", "bhej", "bhejo",
+    "bhejiye", "bhejna", "dena", "ko", "par", "pe", "mein", "me", "accha", "achha", "acha", "shukriya", "dhanyavaad",
+    "dhanyawad", "please", "jee", "haa", "pakka", "aana", "aaiye", "aao", "le", "aaye", "aayiye", "wala", "wali",
+    "हाँ", "हां", "हा", "जी", "ठीक", "है", "सही", "बिल्कुल", "कर", "दो", "दीजिए", "दीजिये", "दें", "धन्यवाद", "ओके",
+    "भेज", "भेजो", "भेजिए", "देना", "को", "में", "पर", "पे", "आना", "आइए", "हो", "गया", "शुक्रिया", "पक्का", "अच्छा",
+    "ஆமாம்", "ஆம்", "ஆமா", "சரி", "சரிங்க", "சரிதான்", "ஓகே", "நன்றி", "பண்ணுங்க", "செய்யுங்க", "கரெக்ட்", "உறுதி",
+    "கொண்டு", "வாங்க", "அனுப்புங்க", "அன்று", "அப்போ", "தான்", "ரொம்ப", "நல்லது", "ஓக்கே", "பண்ணிடுங்க",
+    "s", "ll", "m", "re", "d", "ve", "aama", "aamaa", "aam", "aamam", "sari", "seri", "saringa", "ok", "correct", "da", "nga",
+}
+ADDRESS_CHANGED_RE = re.compile(r"\baddress\s+(?:has\s+|is\s+)?(?:changed|different|wrong)|\b(?:i'?ve|i have|we'?ve|we have)\s+(?:moved|shifted)\b|"
+                                r"\b(?:shift|move)\s+ho\s+gay[ae]\b|\bghar\s+badal|घर\s*बदल|शिफ्ट\s*हो\s*गए|\b(?:new|other|different)\s+address\b|"
+                                r"\bpata\s+(?:badal|alag|galat)|\baddress\s+(?:badal|change)|पता\s*(?:बदल|अलग|गलत)|नया\s*पता|"
+                                r"(?:முகவரி|அட்ரஸ்)\S*\s*(?:மாறி|மாத்த|வேற|தப்பு)|புது\s*(?:முகவரி|அட்ரஸ்)", re.I)
+CONTRAST_RE = re.compile(r"\b(?:but|however|though|although|except|lekin|magar|wait|actually|hold on|one more|ek baat|aur|"
+                         r"par\s+(?:abhi|ek|mera|address|pata))\b|लेकिन|मगर|पर\s+(?:मेरा|पता|एक)|और|ஆனா|ஆனால்|ஒரு நிமிஷம்|"
+                         r"\?|\bkya\b|\bkyaa\b|क्या", re.I)
+
+
+def plain_yes(text: str, extra_ok: set[str] | None = None) -> bool:
+    """True only when the whole message is a yes (plus politeness and day/time words). Not for questions or "but"."""
+    t = norm(text).lower()
+    if not t or CONTRAST_RE.search(t) or re.search(r"\S+ா\?|\S+ாங்களா|\S+ீங்களா|\S+ுமா\b", t):
+        return False
+    if not _has(t, YES_PATTERNS):
+        return False
+    ok = _YES_FILLER | (extra_ok or set())
+    for w in re.split(r"[\s,.!;:()\-_'\"🙏😊👍❤️✅]+", t):
+        if not w or w in ok or re.fullmatch(r"\d{1,4}(?:am|pm|st|nd|rd|th)?", w):
+            continue
+        if extract_day(w) or extract_slot(w) or w[:3] in MONTHS or w in NATIVE_MONTHS:
+            continue
+        return False
+    return True
+
+
 NO_PATTERNS = [
     r"^(?:n|no|nope|nah|nahi|nahin|nhi|na|galat|wrong|incorrect|illa|illai)\b", r"\bnot correct\b", r"\bthat'?s wrong\b",
     r"\bgalat hai\b", r"\bsahi nahi\b", r"^नहीं", r"गलत", r"सही नहीं", r"^இல்லை", r"தவறு", r"சரி இல்லை", r"வேண்டாம்",
@@ -292,7 +344,8 @@ PAY_CASH_RE = re.compile(
     r"\b(?:hand over|give|pay) (?:the )?cash\b|\bcash (?:de dunga|de denge|dunga|dungi)\b|"
     r"(?:கேஷ்|காசு|பணம்)\s*(?:தான்)?\s*(?:தர|தருவேன்|தரேன்|குடு|கொடு)|ஆன்லைன்\S*\s*(?:\S+\s*)?(?:மாட்டேன்|முடியாது)|"
     r"\bno online\b|\bnot online\b|\bonline (?:nahi|nhi|mat|no|vendam|venam)\b|ऑनलाइन\s*(?:नहीं|नही|मत)|ஆன்லைன்?\s*(?:வேண்டாம்|வேணாம்)|கேஷா(?:வே)?\s*(?:குடு|கொடு|தர)|\bcash(?:aa|aave|ave)?\s*(?:kudu|kodu|tharen|tharuven)", re.I)
-NEIGHBOUR_RE = re.compile(r"\bneighbou?rs?\b|\bpados(?:i|wale|waale)?\b|पड़ोस|पडोस|பக்கத்து\s*வீ|அக்கம்\s*பக்க|\bpakkathu veetu|"
+NEIGHBOUR_RE = re.compile(r"\b(?:i'?m|i am|this is)\s+(?:his|her|their)\s+(?:room\s?mate|flat\s?mate|wife|husband|brother|sister|"
+                          r"mother|father|mom|dad|son|daughter|friend|colleague|cousin)\b|\b(?:room\s?mate|flat\s?mate)\b|\bneighbou?rs?\b|\bpados(?:i|wale|waale)?\b|पड़ोस|पडोस|பக்கத்து\s*வீ|அக்கம்\s*பக்க|\bpakkathu veetu|"
                           r"\b(?:guard|security|watchman|chowkidar|gatekeeper|reception|receptionist|darwan|caretaker)\b(?=.{0,30}\b(?:ko|to|ke paas|with|me|mein|pe)\b|.{0,30}(?:de dena|dena|give|hand|leave|chhod))|"
                           r"(?:गार्ड|चौकीदार|सिक्योरिटी|रिसेप्शन)\s*(?:को|के पास)|(?:வாட்ச்மேன்|செக்யூரிட்டி|காவலாளி)\S*\s*(?:கிட்ட|இடம்)", re.I)
 YES_BUT_RE = re.compile(r"^\W*(?:yes|yeah|yep|ok|okay|haan|han|ha|ji|sure|हाँ|हां|जी|ஆம்|சரி|aama)\W*(?:but|par|pr|lekin|magar|पर|लेकिन|मगर|ஆனா|ஆனால்)\s+\S", re.I)
@@ -332,6 +385,21 @@ def _all_closing_words(t: str) -> bool:
 OTHER_DAY_RE = re.compile(r"\b(?:a |some )?(?:different|another|other) (?:day|date)\b|\bdoosr[ea] din\b|\bdusr[ea] din\b|\bkoi aur din\b|"
                           r"दूसरा\s*दिन|दूसरे\s*दिन|कोई\s*और\s*दिन|வேறு\s*நாள்|வேற\s*நாள்", re.I)
 
+_LM_VALUE_RE = re.compile(r"(?:landmark|लैंडमार्क|லேண்ட்மார்க்|அடையாளம்)\s*(?:is|hai|है|:|-|to|toh|तो|should be|hona chahiye)?\s*"
+                          r"([^\s.,।!?]+(?:\s+[^\s.,।!?]+){0,4}?)\s*(?:hai|है|ஆகும்|irukku|இருக்கு)?\s*(?:[.,।!]|$)", re.I)
+_LM_BAD_START = re.compile(r"^(?:galat|wrong|गलत|தப்பு|nahi|nahin|नहीं|no|not|none|koi|कोई|எதுவும்|இல்ல|is|hai|है|bhi|kuch|"
+                           r"nothing|change|badal|बदल|சரியில்ல|near|ke)\b", re.I)
+
+
+def landmark_value(t: str) -> str | None:
+    """The landmark the message names, when it names one ("landmark Hanuman Mandir hai"), else None."""
+    for m in _LM_VALUE_RE.finditer(t):
+        v = m.group(1).strip()
+        if v and not _LM_BAD_START.match(v) and not LANDMARK_NEG_RE.search(v):
+            return v
+    return None
+
+
 LANDMARK_WORD_RE = re.compile(r"\blandmarks?\b|लैंडमार्क|லேண்ட்மார்க்|அடையாளம்", re.I)
 LANDMARK_NEG_RE = re.compile(r"\b(?:no|none|not|isn'?t|aren'?t|there'?s no|nahi|nahin|nhi|na|koi nahi|nothing|nathi)\b|नहीं|नही|कोई नहीं|இல்ல|இல்லை|எதுவும்|ஒன்னும்|கிடையாது", re.I)
 NO_LANDMARK_RE = re.compile(
@@ -357,13 +425,13 @@ QUESTION_STATUS_PATTERNS = [
 # Slots: day and time slot
 # ---------------------------------------------------------------------------
 WEEKDAYS = {
-    0: [r"\bmon(?:day)?\b", r"\bsomvar\b", r"सोमवार", r"திங்கள்", r"मंडे", r"மண்டே", r"\bthingal\b"],
-    1: [r"\btue(?:s|sday)?\b", r"\bmangalvar\b", r"\bmangal\b", r"मंगलवार", r"செவ்வாய்", r"ट्यूसडे", r"டியூஸ்டே", r"\bsevvai\b"],
-    2: [r"\bwed(?:nesday)?\b", r"\bbudhvar\b", r"\bbudh\b", r"बुधवार", r"புதன்", r"वेडनेसडे", r"வெட்னஸ்டே", r"\bbudhan\b", r"\bpudhan\b"],
-    3: [r"\bthu(?:rs|rsday)?\b", r"\bguruvar\b", r"\bveervar\b", r"गुरुवार", r"वीरवार", r"வியாழன்", r"थर्सडे", r"தர்ஸ்டே", r"\bvyazhan\b", r"\bviyazhan\b"],
-    4: [r"\bfri(?:day)?\b", r"\bshukravar\b", r"शुक्रवार", r"வெள்ளி", r"फ्राइडे", r"फ्राईडे", r"ஃப்ரைடே", r"\bvelli\b"],
-    5: [r"\bsat(?:urday)?\b", r"\bshanivar\b", r"शनिवार", r"சனி", r"सैटरडे", r"சாட்டர்டே", r"\bsani\s*kizhamai\b"],
-    6: [r"\bsun(?:day)?\b", r"\bravivar\b", r"\bitwar\b", r"रविवार", r"इतवार", r"ஞாயிறு", r"ஞாயிற்", r"संडे", r"சண்டே", r"\bnyayiru\b", r"\bgnayiru\b"],
+    0: [r"सोम(?![\u0900-\u097F])", r"திங்கட்", r"\bmon(?:day)?\b", r"\bsomvar\b", r"सोमवार", r"திங்கள்", r"मंडे", r"மண்டே", r"\bthingal\b"],
+    1: [r"मंगल(?![\u0900-\u097F])", r"\btue(?:s|sday)?\b", r"\bmangalvar\b", r"\bmangal\b", r"मंगलवार", r"செவ்வாய்", r"ट्यूसडे", r"டியூஸ்டே", r"\bsevvai\b"],
+    2: [r"बुध(?![\u0900-\u097F])", r"\bwed(?:nesday)?\b", r"\bbudhvar\b", r"\bbudh\b", r"बुधवार", r"புதன்", r"वेडनेसडे", r"வெட்னஸ்டே", r"\bbudhan\b", r"\bpudhan\b"],
+    3: [r"गुरु(?![\u0900-\u097F])", r"\bthu(?:rs|rsday)?\b", r"\bguruvar\b", r"\bveervar\b", r"गुरुवार", r"वीरवार", r"வியாழன்", r"थर्सडे", r"தர்ஸ்டே", r"\bvyazhan\b", r"\bviyazhan\b"],
+    4: [r"शुक्र(?![\u0900-\u097F])", r"\bfri(?:day)?\b", r"\bshukravar\b", r"शुक्रवार", r"வெள்ளி", r"फ्राइडे", r"फ्राईडे", r"ஃப்ரைடே", r"\bvelli\b"],
+    5: [r"शनि(?![\u0900-\u097F])", r"\bsat(?:urday)?\b", r"\bshanivar\b", r"शनिवार", r"சனி", r"सैटरडे", r"சாட்டர்டே", r"\bsani\s*kizhamai\b"],
+    6: [r"रवि(?![\u0900-\u097F])", r"\bsun(?:day)?\b", r"\bravivar\b", r"\bitwar\b", r"रविवार", r"इतवार", r"ஞாயிறு", r"ஞாயிற்", r"संडे", r"சண்டே", r"\bnyayiru\b", r"\bgnayiru\b"],
 }
 DAY_OFFSET_PATTERNS: list[tuple[int, list[str]]] = [
     (-2, [r"\bday before yesterday\b"]),
@@ -436,6 +504,9 @@ def extract_day(text: str) -> DayRef | None:
         a, b = m.group(1), m.group(2)
         day, mon = (a, b) if a.isdigit() else (b, a)
         return DayRef(day_of_month=int(day), month=NATIVE_MONTHS[mon])
+    m = re.search(r"(?<!\d)(\d{1,2})\s*-?\s*(?:तारीख|तारिख|\btarikh\b|\btareekh\b|\btaarikh\b|ஆம்\s*தேதி|ஆம்|தேதி|\bdate\b|\bko\b(?=\s*(?:subah|shaam|dopahar|morning|evening|afternoon)))", text, re.I)
+    if m and 1 <= int(m.group(1)) <= 31:
+        return DayRef(day_of_month=int(m.group(1)))    # "26 तारीख को", "26ஆம் தேதி"
     m = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?\b", t)
     if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(1)) <= 31:
         return DayRef(day_of_month=int(m.group(1)), month=int(m.group(2)))
@@ -603,7 +674,7 @@ ADDR_LABEL_RE = re.compile(
     r"(?:note\s*(?:karo|kar lo|karlo|kijiye)|likh\s*(?:lo|le|lijiye)|(?:wahi |yahi |ye |yeh |is |to )?(?:hai|h)\b|is\b|:|-|என்னன்னா|இது|(?=\s*\d))\s*[:\-]?\s*",
     re.I)
 HOUSE_MARK_RE = re.compile(
-    r"\b(?:flat|house|h\.?\s*no|door\s*no|plot|qtr|quarter|bldg|building\s*no)\b|#\s*\d|\b[A-Za-z]-\d{1,4}\b|"
+    r"\b(?:flat|house|h\.?\s*no|door\s*no|plot|qtr|quarter|bldg|building\s*no|shop|office\s*no|room|apt)\b|#\s*\d|\b[A-Za-z]-\d{1,4}\b|"
     r"\b\d{1,4}[A-Za-z]?\s*,|हाउस नंबर|मकान|फ्लैट|प्लॉट|டோர்|வீட்டு எண்|எண்\s*\d|नंबर\s*\d|\bno\.?\s*\d", re.I)
 CHATTY_RE = re.compile(
     r"\b(?:ki|le|lo|hai|bas|itna|samajh|bol|raha|rahi|please|pls|wahi|yaar|bhai|bhaiya|sir|so|just|wait|actually|"
@@ -720,9 +791,20 @@ def find_landmark(text: str) -> str | None:
     return None
 
 
+CONTACT_RE = re.compile(r"(?:\b(?:call|phone|mobile|contact|whatsapp)\b[^,]{0,12}?)?(?:\+?91[\s-]?)?(?<!\d)\d{5}[\s-]?\d{5}(?!\d)|"
+                        r"\S+@\S+\.\w+|\b(?:or|ya)\s*(?=,)", re.I)
+STAY_RE = re.compile(r"\b(?:i\s+(?:stay|live|am staying|reside)\s+(?:at|in)|we\s+(?:stay|live)\s+(?:at|in)|"
+                     r"main\s+\S+\s+(?:mein|me)\s+rehta|my (?:house|home|flat) is (?:at|in)?)\s*", re.I)
+
+
 def parse_address(text: str) -> AddressParse:
     res = AddressParse()
     res.pincode, res.bad_pincode = extract_pincode(text)
+    # a phone number or email is not part of the address: drop the whole piece that carries one
+    phone_mail = re.compile(r"(?:\+?91[\s-]?)?(?<!\d)\d{5}[\s-]?\d{5}(?!\d)|\S+@\S+\.\w+")
+    pieces = re.split(r"(,)", text)
+    text = "".join(p for p in pieces if not phone_mail.search(p)) if phone_mail.search(text) else text
+    text = STAY_RE.sub("", CONTACT_RE.sub(" ", text)).strip(" ,")
     body = _strip_preamble(_address_text(text))
     parts = [p.strip(" .।-") for p in re.split(r"[,\n;]", body) if p.strip(" .।-")]
     line_parts: list[str] = []
@@ -768,7 +850,9 @@ def parse_address(text: str) -> AddressParse:
         if not re.search(r"\d", p_clean) and SENTENCE_RE.search(p_clean):
             continue      # a sentence about the address, not part of it
 
-        if not re.search(r"\d", p_clean) and (extract_day(p_clean) or extract_slot(p_clean)):
+        titled = len(p_clean.split()) >= 2 and all(w[:1].isupper() for w in p_clean.split() if w[:1].isalpha())
+        if not re.search(r"\d", p_clean) and (extract_day(p_clean) or extract_slot(p_clean)) \
+                and not ADDRESS_WORD_RE.search(p_clean) and not titled:
             # "... pincode 400050. Come tomorrow evening": keep scheduling words out of the address
             p_clean = re.split(r"[.!?।]\s*", p_clean)[0].strip()
             if not p_clean or extract_day(p_clean) or extract_slot(p_clean):
@@ -783,6 +867,8 @@ def parse_address(text: str) -> AddressParse:
 
 def looks_like_address(text: str) -> bool:
     # money and clock times are not house numbers: "₹799 ka change", "7 மணிக்கு", "after 5"
+    text = re.sub(r"\b(?:after|before|by|till|until|around|at|ke baad|se pehle|baad|pehle)\s+\d{1,2}(?:[:.]\d{2})?(?!\d)|"
+                  r"\d{1,2}(?:[:.]\d{2})?\s+(?:ke baad|se pehle|ke pehle|baje|o'?clock|के बाद|से पहले|மணிக்கு\s*(?:மேல|பிறகு|அப்புறம்))", " ", text, flags=re.I)
     text = re.sub(r"₹\s*\d+|\b\d+\s*(?:rs|rupees|rupaye|rupay|/-)|\b\d{1,2}\s*(?:am|pm|baje|बजे|மணி\S*)|\b\d+\s*%|\b\d+\s*-\s*\d+\s*(?:hafte|weeks?|din|days?)",
                   " ", text, flags=re.I)
     has_num = bool(re.search(r"\d", text))
@@ -811,6 +897,10 @@ CLAUSE_SPLIT_RE = re.compile(r"[,.;!?।\n]+|\s(?:but|lekin|magar|instead|rather
                              r"ஆனால்|लेकिन|बल्कि|वरना|और)\s|" + _PAR_LB + r"\s(?:par|पर)\s", re.I)
 
 
+DELIVER_WISH_RE = re.compile(r"\b(?:deliver|redeliver|re-deliver|send|bring|come|ship)\b|\bbhej\w*|\bde dena\b|\bde do\b|\blao\b|\bla dena\b|"
+                             r"\baa jao\b|\baana\b|भेज|दे देना|दे दो|दे दीजिए|ले आना|लाना|ले आइए|आ जाना|வாங்க|கொண்டு\s*வா|அனுப்பு|குடுங்க|கொடுங்க",
+                             re.I)
+MISTAKE_RE = re.compile(r"\bby mistake\b|\bmistakenly\b|\baccident\w*|\bgalti se\b|गलती से|தெரியாம|தவறுதலா", re.I)
 CORRECTION_RE = re.compile(r"\b(?:no wait|wait|actually|sorry|instead|rather|make it|change (?:it )?to|nahi nahi|matlab)\b", re.I)
 
 
@@ -830,6 +920,7 @@ class Understanding:
     not_slot: str | None = None        # a time the customer ruled out ("not morning")
     uncertain: bool = False            # rules are unsure; worth asking the LLM if one is configured
     after_day: DayRef | None = None    # "Wednesday tak busy hoon": deliver only after this day
+    landmark: str | None = None        # a landmark the message names outright
     floor: str | None = None           # "second floor" added to an address the customer otherwise confirmed
 
     def has(self, intent: str) -> bool:
@@ -876,6 +967,12 @@ def _dont_want_is_conditional(t: str) -> bool:
     return False
 
 
+# "stop fooling me", "stop the return", "டெலிவரியை நிறுத்துங்க", "வண்டிய நிறுத்துங்க": stop with an object
+# other than messages, calls or contact is not an opt-out
+STOP_OTHER_OBJECT_RE = re.compile(
+    r"\bstop\s+(?!(?:bother|disturb|messag|call|text|ping|spam|contact|remind|send|following|chasing)\w*)\w+ing\b|"
+    r"\bstop\s+(?:the\s+|my\s+|this\s+)?(?:return|rto|delivery|order|parcel|vehicle|bike|car|van|truck|courier|cancel\w*)\b|"
+    r"(?:டெலிவரி|வண்டி|பைக்|ஆர்டர்|ரிட்டர்ன்|கூரியர்|பார்சல்)\S*\s*(?:\S+\s*)?நிறுத்த", re.I)
 MSG_WORD_RE = re.compile(r"\b(?:messag\w*|msgs?|texts?|texting|sms|whatsapp\w*|pings?|pinging|notifications?|reminders?)\b|"
                          r"मैसेज|मेसेज|संदेश|एसएमएस|मेसेज़|மெசேஜ்\S*|மெஸேஜ்\S*|செய்தி\S*|எஸ்எம்எஸ்", re.I)
 STOPWORD_RE = re.compile(r"\b(?:stop\w*|quit\w*|no more|any ?more|don'?t|do not|never|mat|band|bandh|nahi|nahin|nhi|enough|cease|unsubscribe|"
@@ -903,6 +1000,11 @@ def _clause_stop(t: str) -> bool:
 
 def understand(text: str, fallback_lang: str = "en") -> Understanding:
     t = norm(text)
+    # "Good morning, tomorrow evening is fine": a greeting is not a slot (only stripped when more follows)
+    g = re.match(r"^\W*(?:good\s+(?:morning|afternoon|evening|night)|gm|suprabhat|शुभ\s*प्रभात|सुप्रभात|காலை\s*வணக்கம்|"
+                 r"மாலை\s*வணக்கம்)(?:\s+(?:sir|madam|ji|bhai|ma'?am))?\W+(?=\S)", t, re.I)
+    if g:
+        t = t[g.end():]
     low = t.lower()
     u = Understanding(language=detect_language(t, fallback_lang))
     stripped = low.strip(" .!?")
@@ -912,8 +1014,10 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
     if _has(t, ABUSE_PATTERNS):
         u.intents.append("abuse")
     # "thanks. now STOP", "STOP, I will not take this parcel", "S.T.O.P": a capital STOP is the keyword wherever it is
+    other_obj = bool(STOP_OTHER_OBJECT_RE.search(t)) and not MSG_WORD_RE.search(t)
     caps_stop = re.search(r"(?<![A-Za-z])S\.?T\.?O\.?P(?![A-Za-z])", t) and not re.search(r"BUS\s+STOP|STOP\s+(?:BY|AT|NEAR)", t, re.I)
-    if caps_stop or _clause_stop(t) or (_has(t, STOP_PATTERNS) and not re.search(r"stop wasting|bus stop|don'?t stop", low)):
+    if caps_stop or _clause_stop(t) or (_has(t, STOP_PATTERNS) and not other_obj
+                                        and not re.search(r"stop wasting|bus stop|don'?t stop", low)):
         if TEMPORAL_RE.search(t) and BUSY_RE.search(t) and not STRONG_STOP_RE.search(t):
             u.intents.append("busy_now")    # "not now, I'm in office": hold off, don't opt them out
         else:
@@ -947,6 +1051,12 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("dont_want")
     if _has(t, KEEP_IT_PATTERNS):
         u.intents.append("want_it")
+    if "dont_want" in u.intents and DELIVER_WISH_RE.search(t) and \
+            not re.search(r"\bback\b|\breturn|\brto\b|\bwapas\b|\bvapas\b|वापस|रिटर्न|திருப்பி|ரிட்டர்ன்", t, re.I) and (
+            MISTAKE_RE.search(t) or extract_day(t) or extract_slot(t) or re.search(r"\bnew address\b|नए पते|नया पता|புது\s*(?:அட்ரஸ்|முகவரி)", t, re.I)):
+        # "I refused by mistake, deliver it tomorrow", "abhi nahi chahiye, shanivar ko de dena": they want it, later
+        u.intents.remove("dont_want")
+        u.intents = [i for i in u.intents if i != "want_it"] + ["want_it"]
     if "dont_want" in u.intents and "dispute" in u.intents and \
             not _has(re.sub(r"\brefus\w*|रिफ्यूज|ரிஃபியூஸ்", " ", t, flags=re.I), DONT_WANT_PATTERNS):
         u.intents.remove("dont_want")       # "maine kab refuse kiya?" disputes the courier, it doesn't refuse
@@ -1011,7 +1121,7 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
     if looks_like_address(t) or re.search(PIN_LABEL, t, re.I):
         u.address = parse_address(t)
         u.intents.append("address")
-    elif re.search(r"(?<![\d/:-])\d{4,7}(?![\d/:-])", t) and len(t) < 60:
+    elif (re.search(r"(?<![\d/:-])\d{4,7}(?![\d/:-])", t) or re.search(r"(?<!\d)\d{3}\s\d{3}(?!\d)", t)) and len(t) < 60:
         pin, bad = extract_pincode(t)
         if not pin and not bad:
             m = re.search(r"(?<![\d/:-])(\d{4,7})(?![\d/:-])", t)
@@ -1062,7 +1172,11 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
     if FLOOR_RE.search(t) and not u.has("address"):
         u.intents.append("floor")
         u.floor = FLOOR_RE.search(t).group(0)
-    if LANDMARK_WORD_RE.search(t) and LANDMARK_NEG_RE.search(t) and not re.search(r"\d{6}", t) and len(t.split()) <= 8:
+    lmv = landmark_value(t)
+    if lmv:
+        u.intents.append("landmark_value")    # "landmark galat hai. landmark Hanuman Mandir hai": a new landmark
+        u.landmark = lmv
+    elif LANDMARK_WORD_RE.search(t) and LANDMARK_NEG_RE.search(t) and not re.search(r"\d{6}", t) and len(t.split()) <= 8:
         u.intents.append("_nolm")
     if NO_LANDMARK_RE.search(t) or "_nolm" in u.intents:
         u.intents = [i for i in u.intents if i != "_nolm"]

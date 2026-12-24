@@ -21,7 +21,7 @@
 
 | Chose | Over | Why |
 |---|---|---|
-| Rules-first agent, LLM as an optional fallback | LLM-first | ₹0 per rescue (finance's line is ₹10), deterministic, no PII to vendors, 300/300 on samples. Cost: phrasing is less flexible. Mitigated by the fallback and the desk hand-off. |
+| Rules-first agent, LLM as an optional fallback | LLM-first | ₹0 per rescue (finance's line is ₹10), deterministic, no PII to vendors, 300/300 on the samples (they reuse ~140 distinct messages, so the blind sets in the README are the honest score). Cost: phrasing is less flexible. Mitigated by the fallback and the desk hand-off. |
 | Web chat with WhatsApp's shape | Real WhatsApp Business API | Meta approval and template review take weeks. The engine is channel-agnostic, so WhatsApp is an adapter later. |
 | Confirm before every write | Writing as soon as we understand | One extra turn, in exchange for no wrong bookings. Couriers get penalised for wrong ones. |
 | Polling as source of truth | Webhook only | Karan said the webhook drops events. The webhook is a deduped fast path. |

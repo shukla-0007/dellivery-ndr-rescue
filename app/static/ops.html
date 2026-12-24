@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NDR Rescue · Ops console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%93%A6%3C/text%3E%3C/svg%3E">
 <style>
   :root { color-scheme:light; --ink:#17211d; --muted:#5a6762; --line:#dfe5e2; --bg:#f3f5f4; --card:#fff; --accent:#0b6e4f; --accent-dark:#085740;
           --accent-soft:#e6f2ed; --warn:#8a3b06; --warn-soft:#fdf0d9; --bad:#a3231a; --bad-soft:#fdeae8; --blue:#2f3a9e; --blue-soft:#e8ecfd; }
@@ -489,10 +490,12 @@ function updateView(v, c) {
     v.lastMsg = c.messages[c.messages.length - 1].id;
     if (atBottom) v.chat.scrollTop = v.chat.scrollHeight;
   }
-  if (changed(v, 'info', [n, c.language])) {
+  const cs = c.state || {};
+  if (changed(v, 'info', [n, c.language, cs.current_address, cs.prepaid_done, JSON.stringify(c.outcome || null)])) {
     const rows = [['Failed because', words(REASON, c.reason_code)], ['Courier wrote', n.courier_remark], ['Attempt', n.attempt_no], ['Failed at', n.attempted_at && stamp(n.attempted_at)],
-      ['Item', (n.items || []).map(i => i.name).filter(Boolean).join(', ')], ['Payment', [n.payment_mode, n.cod_amount != null && '₹' + n.cod_amount].filter(Boolean).join(' ')],
-      ['Address', [a.line1, a.landmark, a.city, a.pincode].filter(Boolean).join(', ')], ['Language', words(LANG, c.language)]];
+      ['Item', (n.items || []).map(i => i.name).filter(Boolean).join(', ')], ['Payment', cs.prepaid_done ? 'Switched to online payment (link sent)' : [n.payment_mode, n.cod_amount != null && '₹' + n.cod_amount].filter(Boolean).join(' ')],
+      ['Address', cs.current_address ? cs.current_address + ' (updated)' : [a.line1, a.landmark, a.city, a.pincode].filter(Boolean).join(', ')],
+      ['Next attempt', (cs.booked || (c.outcome || {}).action === 'reattempt') && (c.outcome || {}).date ? `${day(c.outcome.date)}, ${c.outcome.slot}` : ''], ['Language', words(LANG, c.language)]];
     v.info.replaceChildren(...rows.filter(r => r[1]).flatMap(([k, x]) => [el('dt', {}, k), el('dd', {}, String(x))]));
   }
   if (changed(v, 'tl', [c.timeline.length, v.tech.checked])) {

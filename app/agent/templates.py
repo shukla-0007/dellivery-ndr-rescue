@@ -205,6 +205,12 @@ T: dict[str, dict[str, str]] = {
         "hi": "ध्यान दें: पड़ोसी या गार्ड को देने का निर्देश मैं सिस्टम में नहीं डाल सकता, कूरियर आपके पते पर ही आएगा। आप न हों तो वहाँ कोई भी ले सकता है।",
         "ta": "குறிப்பு: பக்கத்து வீட்டார் அல்லது காவலாளியிடம் கொடுக்கும் குறிப்பை எங்கள் அமைப்பில் சேர்க்க முடியாது, கூரியர் உங்கள் முகவரிக்கே வருவார். நீங்கள் இல்லையென்றால், அங்கே யாராவது பெற்றுக்கொள்ளலாம்.",
     },
+    "cash_after_prepaid": {
+        "en": "Your order has already been switched to online payment, and I can't switch it back to cash from here. I've asked our support team to help; they'll reply here shortly. You can also call {ops}.",
+        "hinglish": "Aapka order pehle hi online payment par switch ho chuka hai, aur main use yahan se wapas cash par nahi kar sakta. Maine support team ko bata diya hai, woh jaldi yahin reply karenge. Aap {ops} par call bhi kar sakte hain.",
+        "hi": "आपका ऑर्डर पहले ही ऑनलाइन पेमेंट पर बदल चुका है, और मैं इसे यहाँ से वापस नकद पर नहीं कर सकता। मैंने सपोर्ट टीम को बता दिया है, वे जल्द यहीं जवाब देंगे। आप {ops} पर कॉल भी कर सकते हैं।",
+        "ta": "உங்கள் ஆர்டர் ஏற்கனவே ஆன்லைன் பேமெண்டுக்கு மாற்றப்பட்டுவிட்டது, இங்கிருந்து மீண்டும் பணமாக மாற்ற முடியாது. எங்கள் சப்போர்ட் குழுவிடம் சொல்லியிருக்கிறேன், அவர்கள் விரைவில் இங்கே பதில் அளிப்பார்கள். {ops} என்ற எண்ணிலும் அழைக்கலாம்.",
+    },
     "cash_ok": {
         "en": "Sure, you can pay cash to the courier. Which day works for you: {options}?",
         "hinglish": "Zaroor, aap courier ko cash de sakte hain. Kaunsa din theek rahega: {options}?",

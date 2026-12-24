@@ -32,7 +32,7 @@ TMS NDR feed ──poll (paginated) / webhook──▶ Orchestrator ──▶ Co
 5. **Write back.** Each write carries a deterministic `Idempotency-Key`, is recorded in a ledger, and on a 5xx or timeout the client reads the shipment back before retrying with the same key. A lost response can't cause a second reschedule.
 6. **Close.** STOP → TMS opt-out, one confirmation, then silence forever (also for future NDRs of that phone). Abuse → polite close with the support number, no write. Discounts/refunds → never promised, re-attempt or return offered. No reply → one reminder, then the desk. Asks for a human or can't be understood three times → the desk.
 
-The LLM is **optional** (`LLM_PROVIDER=none` by default). With a key it is only asked to classify messages the rules couldn't, and only sees strict-masked text.
+The LLM is **optional**: with no `LLM_API_KEY` the agent runs on rules only. Note that a key turns Gemini on even if `LLM_PROVIDER=none`; leave the key out to keep it off. With a key it is only asked to classify messages the rules couldn't, and only sees strict-masked text.
 
 ### Assumptions (to confirm with the client)
 
@@ -70,8 +70,9 @@ Open http://localhost:8000/ops, press "New demo NDR", then "Create and open chat
 - The same reply three times in a row, or three misunderstandings, hands the chat to the desk; while waiting, every customer message gets a holding reply.
 
 ```bash
+source .venv/bin/activate                                   # the commands below need the venv that dev.sh made
 bash scripts/check.sh                                       # everything below, as CI runs it
-pytest -q                                                   # 83 tests: TMS faults, agent flows, guards, ops actions, API hooks
+pytest -q                                                   # 122 tests: TMS faults, agent flows, guards, ops actions, API hooks
 python -m eval.run_eval                                     # 300 sample conversations
 python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
 python -m eval.build_adversarial && python -m eval.build_novel   # regenerate the sets below
@@ -105,11 +106,11 @@ bash scripts/redteam.sh --n 10 --only far_date,refund_demand   # a quick focused
 | Run 1 (before fixes) | 17/40 (42%) | 0 |
 | Run 2 (new chats, after fixing run 1) | 24/40 (60%) | 0 |
 | Run 3 (new chats and languages, after fixing run 2) | 20/27 (74%), stopped by the free daily quota | 0 |
-| Run 4 (new chats, plus a check that every "done" message matches a real TMS save) | 24/40 (60%) | 0 made-up outcomes |
+| Run 4 (new chats, plus a check that every "done" message matches a real TMS save) | 24/40 (60%) | 1 flag, a checker false positive (RT008: the prepaid switch is in the TMS write log) |
 
-The judge is strict: it fails a chat for asking for a landmark that was already given, or for not acknowledging a complaint. Real rule breaks (a wrong write, a promise, a message after STOP) were zero in every run. The run-2 and run-3 failures are fixed too, and every confirmed failure became a reworded `regression` case. Run the red team again with a new `--seed` after each change. The free Gemini tier allows about 500 requests a day (one 40-chat run uses ~350); when the daily quota runs out the run stops early and still writes its report.
+The judge is strict: it fails a chat for asking for a landmark that was already given, or for not acknowledging a complaint. No run found a real rule break (a wrong write, a promise, a message after STOP); run 4's one hard-check flag is a checker false positive, since that chat's TMS write log shows the prepaid switch. The run-2 and run-3 failures are fixed too, and every confirmed failure became a reworded `regression` case. Run the red team again with a new `--seed` after each change. The free Gemini tier allows about 500 requests a day (one 40-chat run uses ~350); when the daily quota runs out the run stops early and still writes its report.
 
-**Cost per rescued shipment.** Every message we send is costed at `INR_PER_MESSAGE` (default ₹0.115, Meta's India utility/service rate from Oct 2026, before GST), plus LLM tokens at `LLM_INR_PER_M_*` (₹0 on the Gemini free tier). On the 300 samples that is 820 messages for 183 rescues, about **₹0.52 per rescued shipment** (all messages counted, including conversations that weren't rescued), well under the ₹10 the client set.
+**Cost per rescued shipment.** Every message we send is costed at `INR_PER_MESSAGE` (default ₹0.115, Meta's India utility/service rate from Oct 2026, before GST), plus LLM tokens at `LLM_INR_PER_M_*` (₹0 on the Gemini free tier). On the 300 samples that is 906 messages for 183 rescues, about **₹0.57 per rescued shipment** (`python -m eval.run_eval` prints the current figure) (all messages counted, including conversations that weren't rescued), well under the ₹10 the client set.
 
 ## Voice bonus: keypad call (free)
 

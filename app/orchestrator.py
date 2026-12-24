@@ -20,7 +20,7 @@ from .config import settings
 from .db import Conversation, Message, OptOut, SeenNdr, TimelineEvent, WriteLedger, session_scope, utcnow
 from .llm import build_llm
 from .safety import makes_false_promise
-from .tms.client import TMSClient, make_idempotency_key
+from .tms.client import TMSClient, make_idempotency_key, tms_budget
 
 log = logging.getLogger("orchestrator")
 
@@ -64,9 +64,20 @@ class _NoKeyClient:
         return fail
 
 
-def _lock(conv_id: str) -> threading.Lock:
+_conv_awb: dict[str, str] = {}
+
+
+def _lock(conv_id: str) -> threading.RLock:
+    """One lock per shipment, not per chat: two chats on the same AWB (a demo and an eval chat, a retry and a
+    message) take turns, so they can't both say "Done" with different outcomes."""
+    key = _conv_awb.get(conv_id)
+    if key is None:
+        with session_scope() as s:
+            conv = s.get(Conversation, conv_id)
+            key = f"{conv.tenant}:{conv.awb}" if conv is not None else conv_id
+        _conv_awb[conv_id] = key
     with _conv_locks_lock:
-        return _conv_locks.setdefault(conv_id, threading.Lock())
+        return _conv_locks.setdefault(key, threading.RLock())
 
 
 # ---------------------------------------------------------------------------
@@ -170,6 +181,8 @@ def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple
                         .filter(Conversation.status.notin_(TERMINAL)).first())
             if existing:
                 return existing, []
+        if ndr.get("ndr_id") and not s.query(SeenNdr).filter_by(tenant=tenant, ndr_id=ndr["ndr_id"]).first():
+            s.add(SeenNdr(tenant=tenant, ndr_id=ndr["ndr_id"]))   # a demo or eval chat counts: the poller won't open it again
         state = initial_state(ndr, brand)
         conv = Conversation(tenant=tenant, awb=ndr["awb"], ndr_id=ndr.get("ndr_id"), brand=ndr.get("brand"),
                             reason_code=ndr.get("reason_code"), language=state["lang"], status="new", source=source,
@@ -201,9 +214,15 @@ def start_conversation(ndr: dict, api_key: str, source: str = "poller") -> tuple
 
 
 def handle_customer_message(conv_id: str, text: str, api_key: str | None = None) -> list[str]:
-    text = (text or "").strip()
+    # NUL bytes break Postgres; a wall of digits would stall the parser: keep what a person could type
+    text = (text or "").replace("\x00", " ").strip()[:1000]
     if not text:
         return []
+    with tms_budget(settings.turn_budget_s):
+        return _handle_customer_message(conv_id, text, api_key)
+
+
+def _handle_customer_message(conv_id: str, text: str, api_key: str | None = None) -> list[str]:
     with _lock(conv_id):
         with session_scope() as s:
             conv = s.get(Conversation, conv_id)
@@ -250,9 +269,25 @@ def _apply_result(s, conv: Conversation, state: dict, result, sender: str = "age
     if result.status == "opted_out" and conv.phone_hash:
         if not s.query(OptOut).filter_by(tenant=conv.tenant, phone_hash=conv.phone_hash).first():
             s.add(OptOut(tenant=conv.tenant, phone_hash=conv.phone_hash, awb=conv.awb))
+        _close_other_chats(s, conv)
     if store:
         _store_messages(s, conv, "agent", result.replies)
     return result.replies
+
+
+def _close_other_chats(s, conv: Conversation) -> None:
+    """STOP is final: the customer's other open chats (same phone; same shipment for eval and demo chats, whose
+    sandbox phone is shared) are closed silently, so no reminder or call goes out from them."""
+    q = s.query(Conversation).filter(Conversation.tenant == conv.tenant, Conversation.id != conv.id,
+                                     Conversation.status.notin_(list(TERMINAL)))
+    q = q.filter(Conversation.awb == conv.awb) if conv.source in ("eval", "demo") else \
+        q.filter(Conversation.phone_hash == conv.phone_hash)
+    for other in q.all():
+        st = dict(other.state or {})
+        st["stage"] = "opted_out"
+        other.state = st
+        other.status = "opted_out"
+        add_event(s, other, other.awb, "CLOSED_OPTED_OUT", {"reason": "STOP in another chat"})
 
 
 def _run_engine(s, conv: Conversation, key: str, text: str) -> list[str]:
@@ -568,6 +603,22 @@ def reminder_tick(now: datetime | None = None) -> int:
                 continue
             state = dict(conv.state or {})
             if state.get("stage") in ("opted_out", "closed", "done", "handoff"):
+                continue
+            if is_opted_out(s, conv.tenant, conv.phone_hash, conv.awb if conv.source in ("eval", "demo") else None):
+                # the customer said STOP in another chat (same shipment, or another order on the same phone):
+                # close this one too, with no reminder and no call
+                state["stage"] = "opted_out"
+                conv.state = state
+                conv.status = "opted_out"
+                add_event(s, conv, conv.awb, "CLOSED_OPTED_OUT", {"reason": "STOP in another chat"})
+                continue
+            if conv.reminder_sent_at and (not last_cust or last_cust >= _aware(conv.reminder_sent_at)) and \
+                    last_cust and last_agent < handoff_before:
+                # answered the reminder, then went quiet again: the desk follows up (no second reminder)
+                state["stage"] = "handoff"
+                conv.state = state
+                conv.status = "needs_ops"
+                add_event(s, conv, conv.awb, "HANDOFF", {"reason": "no reply after answering the reminder"})
                 continue
             if not conv.reminder_sent_at and last_agent < remind_before:
                 msg = reminder_message(conv.ndr, state, brands.get(conv.brand))

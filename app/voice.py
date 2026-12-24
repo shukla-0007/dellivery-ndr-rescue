@@ -375,6 +375,7 @@ def spoken(text: str, menu_follows: bool) -> str:
     """A chat reply, made fit to be read aloud: no emoji or "(Yes/No)", and when a keypad menu follows,
     no closing question (the menu asks it)."""
     t = _STOP_HINT.sub("", _ANSWER_HINT.sub("", _EMOJI.sub("", text)))
+    t = re.sub(r"https?://\S+", "", t)            # a payment link is sent by message; never read it aloud
     t = re.sub(r"[*_]", "", t).replace("\n", " ")
     if menu_follows:
         parts = re.split(r"(?<=[.!?।])\s+", t.strip())
@@ -468,7 +469,14 @@ def start_turn(conv_id: str, now=None) -> VoiceTurn:
         return VoiceTurn(lang=lang, say=[intro, why_finished(state, status, lang, v.get("ops", "")), vt("goodbye", lang)],
                          gather=False)
     menu, opts = menu_options(state, lang, brand.allowed_actions, now or _now())
-    return VoiceTurn(lang=lang, say=[intro, menu], options=opts)
+    return VoiceTurn(lang=lang, say=[intro, *_open_readback(state), menu], options=opts)
+
+
+def _open_readback(state: dict) -> list[str]:
+    """At a read-back, say WHAT pressing 1 confirms before the menu, never a bare "Confirm: press 1"."""
+    if state.get("stage") == "confirm" and state.get("pending") and state.get("confirm_text"):
+        return [spoken(state["confirm_text"], menu_follows=True)]
+    return []
 
 
 def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> VoiceTurn:
@@ -488,7 +496,7 @@ def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> Voice
         if tries >= 2:
             return VoiceTurn(lang=lang, say=[vt("goodbye", lang)], gather=False)
         menu, opts = menu_options(state, lang, brand.allowed_actions, now)
-        return VoiceTurn(lang=lang, say=[vt("no_input", lang), menu], tries=tries + 1, options=opts)
+        return VoiceTurn(lang=lang, say=[vt("no_input", lang), *_open_readback(state), menu], tries=tries + 1, options=opts)
     _event(conv_id, "VOICE_KEY", {"digit": digit, "as": text})
     _lock_language(conv_id, True)
     try:

@@ -22,7 +22,7 @@ from ..tms.client import TMSUnavailable, TMSValidationError
 from .ctx import AlreadyActioned
 from .pincodes import region as pin_region, same_region
 from . import dates as D
-from .nlu import HOUSE_MARK_RE, find_landmark, NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand
+from .nlu import HOUSE_MARK_RE, find_landmark, NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand, plain_yes, CONTRAST_RE, ADDRESS_CHANGED_RE, norm
 from .templates import human_date, human_slot, t
 
 log = logging.getLogger("agent")
@@ -180,7 +180,14 @@ def focus_question(state: dict, ndr: dict, brand: BrandConfig) -> str:
 def reminder_message(ndr: dict, state: dict, brand: BrandConfig) -> str:
     lang = state["lang"]
     v = _fmt_vars(ndr, brand, lang)
-    return t("reminder", lang, question=focus_question(state, ndr, brand), stop=t("stop_hint", lang), **v)
+    question = focus_question(state, ndr, brand)
+    if state.get("stage") == "confirm" and state.get("pending") and state.get("confirm_text"):
+        question = state["confirm_text"]       # a read-back is open: repeat that exact question, not a new one
+        first, _, rest = question.partition(" ")
+        m = re.match(r"^\S+(?:\s\S+)?[.!।]\s+", question)
+        if m and rest:
+            question = question[m.end():]     # drop a leading "Understood." / "Sure." from the read-back
+    return t("reminder", lang, question=question, stop=t("stop_hint", lang), **v)
 
 
 RELATIVE_TIME_RE = re.compile(
@@ -213,6 +220,8 @@ class Engine:
         text = t(key, self.lang, **self.v(**kw))
         if self.brand.tone == "friendly" and key.startswith("done_"):
             text += " 😊"
+        if key.startswith("confirm_") and key not in ("confirm_change", "confirm_reask"):
+            self.s["confirm_text"] = text        # the open read-back, for the reminder and the call to repeat
         self.r.say(text)
 
     def question(self) -> str:
@@ -239,7 +248,10 @@ class Engine:
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
         u = self._maybe_llm(u, text)
         self._drop_same_address(u, text)
+        was_confirm = s["stage"] == "confirm"
         self._route(u, text)
+        if s["stage"] == "confirm" and not was_confirm:
+            s["confirm_opened_by"] = norm(text).lower().strip()   # the same message again is not a yes
         self._loop_guard()
         return self.r
 
@@ -373,6 +385,16 @@ class Engine:
 
         if u.has("stop"):
             return self._opt_out()
+        out = s.get("outcome") or {}
+        if s["stage"] == "handoff" and out.get("write") == "pending" and self._changes_pending_write(u, out, text):
+            # the TMS was down when they said yes, and now they changed their mind: drop the unsent write and
+            # handle the new message, so the old outcome is never written on recovery
+            s["outcome"] = None
+            s["pending"] = None
+            s["handoff_reason"] = None
+            self.r.events.append(("PENDING_WRITE_CANCELLED", {"action": out.get("action")}))
+            self.set_stage("collect", "in_progress")
+            return self._collect(u, text)
         if s["stage"] == "handoff":
             resumable = s.get("handoff_reason") == "stuck" and any(
                 u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "dont_want", "not_ordered", "yes"))
@@ -415,6 +437,16 @@ class Engine:
         if u.has("neighbour") and not s.get("told_neighbour"):
             s["told_neighbour"] = True
             self.say("neighbour_note")
+            if u.has("unknown") or not u.intents or set(u.intents) <= {"neighbour", "unknown", "no"}:
+                self.r.replies.append(self.question())   # "Sana isn't here, I'm her roommate": ask the day, not "didn't get it"
+                return self.r
+        if u.has("pay_cash") and (s.get("prepaid_done") or str(self.ndr.get("payment_mode") or "").upper().startswith("PREPAID")):
+            # already switched to online payment: we can't switch back here, so say so and hand it to the desk
+            self.say("cash_after_prepaid")
+            self.r.events.append(("HANDOFF", {"reason": "wants cash after prepaid switch"}))
+            s["handoff_reason"] = "cash_after_prepaid"
+            self.set_stage("handoff", "needs_ops")
+            return self.r
         if u.has("pay_cash") and not s.get("told_cash_ok") and not u.has("schedule") and s["stage"] != "confirm":
             s["told_cash_ok"] = True
             s["focus"] = "reattempt"
@@ -556,9 +588,18 @@ class Engine:
     # -- confirmation -------------------------------------------------------------
     def _on_confirm(self, u: Understanding, text: str) -> TurnResult:
         pending = self.s.get("pending") or {}
+        if self.s.get("confirm_opened_by") and norm(text).lower().strip() == self.s["confirm_opened_by"]:
+            # the message that opened this read-back, sent (or delivered) twice: it answers nothing, so ask again
+            self.say("confirm_reask")
+            return self.r
         if pending.get("action") == "address_update" and u.has("no_landmark") and not u.has("address") \
                 and not u.has("schedule"):
             self.s["draft"]["landmark"] = "-"    # "no landmark" at the read-back: drop it and read back again
+            self.set_stage("collect")
+            return self._address_flow(AddressParse(), text)
+        if pending.get("action") == "address_update" and u.has("landmark_value") and not (u.address and u.address.line1):
+            # "no, the landmark is wrong. The landmark is Hanuman Mandir": change the landmark and read back again
+            self.s["draft"]["landmark"] = u.landmark
             self.set_stage("collect")
             return self._address_flow(AddressParse(), text)
         changes = self._has_new_details(u, pending)
@@ -597,7 +638,7 @@ class Engine:
             # "yes, but not home, bring it to my office": not a yes; find out what to change
             self.s["pending"] = None
             self.set_stage("collect")
-            if u.has("other_place") and self.allowed("address_update"):
+            if (u.has("other_place") or ADDRESS_CHANGED_RE.search(text)) and self.allowed("address_update"):
                 self.s["focus"] = "address"
                 if pending.get("action") == "reattempt":
                     self.s["draft"].update({"date": pending["date"], "slot": pending["slot"]})
@@ -612,9 +653,16 @@ class Engine:
                 self.s["schedule_after_address"] = True    # keep the agreed day for after the new address
         if pending.get("action") == "address_update" and u.has("schedule") and u.has("yes") and not changes:
             self._remember_schedule(u)            # "theek hai, kal subah bhej dena": book that right after the address
-        if u.has("yes") and not u.has("no") and not changes:
+        if pending.get("action") == "prepaid" and u.has("schedule") and u.has("yes") and not u.has("no") \
+                and not u.has("address") and "?" not in text and not re.search(r"\bbut\b|lekin|लेकिन|ஆனா", text, re.I):
+            # "haan aur kal shaam ko bhej dena": switch to online payment, then book that day
+            self._remember_schedule(u)
             return self._execute(pending)
-        if not changes and not u.has("no") and self._reaffirms(u, pending):
+        plain = plain_yes(text, self._pending_words(pending))
+        if u.has("yes") and not u.has("no") and not changes and plain:
+            return self._execute(pending)
+        doubt = bool(CONTRAST_RE.search(norm(text)))
+        if not changes and not u.has("no") and not doubt and self._reaffirms(u, pending):
             if u.has("discount") and not self.s.get("told_no_promise"):
                 self.say("no_promise_short")
             return self._execute(pending)
@@ -624,6 +672,10 @@ class Engine:
         if u.has("discount") and not self.s.get("told_no_promise"):
             self.s["told_no_promise"] = True
             self.say("no_promise_short")
+        if pending.get("action") == "rto" and u.has("not_ordered") and not u.has("want_it") and not u.has("schedule") \
+                and "?" not in text:
+            # "No, I never ordered it, I'm sure" after the family check: they insist, so we return it (Ritu: don't fight)
+            return self._execute(pending)
         if changes or u.has("prepaid") or u.has("not_ordered") or u.has("dont_want"):
             self.s["pending"] = None
             self.set_stage("collect")
@@ -633,13 +685,52 @@ class Engine:
             self.set_stage("collect")
             self.say("confirm_change")
             return self.r
+        if ADDRESS_CHANGED_RE.search(text) and self.allowed("address_update"):
+            # "yes ok, but my address has changed": not a yes; get the new address, keep the agreed day
+            self.s["pending"] = None
+            self.set_stage("collect")
+            self.s["focus"] = "address"
+            if pending.get("action") == "reattempt":
+                self.s["draft"].update({"date": pending["date"], "slot": pending["slot"]})
+                self.s["schedule_after_address"] = True
+            self.say("ask_other_address")
+            return self.r
         if self._answer_questions(u, question=t("confirm_reask", self.lang)):
             return self.r
         if u.has("offtopic"):
             self.say("redirect", question=t("confirm_reask", self.lang))
             return self.r
+        if u.has("yes") and doubt and "?" not in text:
+            self.s["pending"] = None          # "yes, but ...": ask what to change rather than repeat the question
+            self.set_stage("collect")
+            self.say("confirm_change")
+            return self.r
         self.say("confirm_reask")
         return self.r
+
+    @staticmethod
+    def _pending_words(pending: dict) -> set[str]:
+        """Words that only repeat what we read back (the address, "return", "online") still count as a plain yes."""
+        act = pending.get("action")
+        words: set[str] = set()
+        if act == "address_update":
+            for k in ("line1", "landmark", "pincode", "city"):
+                words |= set(re.split(r"[\s,.\-]+", str(pending.get(k) or "").lower()))
+            words |= {"new", "address", "landmark", "pincode", "pin", "update", "updated", "change", "naya", "pata", "नया", "पता",
+                      "புது", "அட்ரஸ்", "முகவரி"}
+        elif act == "rto":
+            words |= {"return", "returned", "cancel", "cancelled", "it", "back", "wapas", "vapas", "kar", "do", "वापस", "कर",
+                      "दो", "रद्द", "cancel", "திருப்பி", "அனுப்புங்க", "அனுப்பிடுங்க", "கேன்சல்", "பண்ணுங்க", "ok"}
+        elif act == "prepaid":
+            words |= {"online", "prepaid", "link", "pay", "payment", "send", "ऑनलाइन", "लिंक", "ஆன்லைன்", "லிங்க்"}
+        return {w for w in words if w}
+
+    def _changes_pending_write(self, u: Understanding, out: dict, text: str) -> bool:
+        pend = {k: v for k, v in out.items() if k != "write"}
+        if u.has("no") or CONTRAST_RE.search(norm(text)):
+            return any(u.has(i) for i in ("schedule", "address", "pincode_only", "prepaid", "dont_want", "not_ordered",
+                                          "want_it", "no", "keep_it")) or self._has_new_details(u, pend)
+        return self._contradicts(u, pend) or self._has_new_details(u, pend)
 
     def _reaffirms(self, u: Understanding, pending: dict) -> bool:
         """"send it tomorrow morning then" to "tomorrow morning, correct?" is a yes; so is "any day is fine"."""
@@ -1021,7 +1112,22 @@ class Engine:
             self.say(key, options=_date_options(now, self.lang, s.get("excluded_dates")))
             return self.r
         if not draft.get("slot"):
-            d_h = human_date(date.fromisoformat(draft["date"]), self.lang)
+            d0 = date.fromisoformat(draft["date"])
+            left = [x for x in D.SLOTS if D.slot_open(d0, x, now)]
+            if not left:
+                # "deliver today" at 9:45 pm: no slot is left that day, say so and offer the other days
+                draft.pop("date", None)
+                s.setdefault("excluded_dates", [])
+                if d0.isoformat() not in s["excluded_dates"]:
+                    s["excluded_dates"].append(d0.isoformat())
+                self.say("today_over", options=_date_options(now, self.lang, s["excluded_dates"]))
+                return self.r
+            d_h = human_date(d0, self.lang)
+            if len(left) < len(D.SLOTS) and not (rejected_slot or s.get("excluded_slots")):
+                # later today: offer only the slots still open
+                self.say("ask_slot_other", date=d_h, options=", ".join(human_slot(x, self.lang) for x in left))
+                s["asked"] = "slot"
+                return self.r
             if rejected_slot or s.get("excluded_slots"):
                 opts = [human_slot(x, self.lang) for x in D.SLOTS if x not in s.get("excluded_slots", [])] or \
                     [human_slot(x, self.lang) for x in D.SLOTS]
@@ -1297,7 +1403,7 @@ class Engine:
     def _followup(self, action: str) -> None:
         """A second step the customer already asked for: the day after an address change, online payment after booking."""
         s, draft = self.s, self.s["draft"]
-        if action == "address_update" and s.pop("schedule_after_address", False) and self.allowed("reattempt"):
+        if action in ("address_update", "prepaid") and s.pop("schedule_after_address", False) and self.allowed("reattempt"):
             if draft.get("date") and draft.get("slot") and draft["slot"] != "any":
                 s["pending"] = {"action": "reattempt", "date": draft["date"], "slot": draft["slot"]}
                 self.set_stage("confirm", "in_progress")
@@ -1321,4 +1427,7 @@ class Engine:
                 and not self._ship_booked():
             # the courier still needs a day: ask now instead of leaving the shipment without a next attempt
             s["asked_day_after"] = True
+            # not resolved until there is a day: the chat stays open, so the reminder, the call and the desk follow up
+            self.set_stage("collect", "in_progress")
+            s["focus"] = "reattempt"
             self.say("ask_day_after", options=_date_options(self.ctx.now(), self.lang, s.get("excluded_dates")))

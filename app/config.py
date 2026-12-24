@@ -48,6 +48,7 @@ class Settings:
 
     # Ops console
     ops_token: str = field(default_factory=lambda: os.getenv("OPS_TOKEN", ""))
+    turn_budget_s: float = field(default_factory=lambda: float(os.getenv("TURN_BUDGET_S", "18")))
     ops_contact: str = field(default_factory=lambda: os.getenv("OPS_CONTACT", "1800-123-4567"))
     brands_file: str = field(default_factory=lambda: os.getenv("BRANDS_FILE", "config/brands.yaml"))
     public_base_url: str = field(default_factory=lambda: os.getenv("PUBLIC_BASE_URL", ""))

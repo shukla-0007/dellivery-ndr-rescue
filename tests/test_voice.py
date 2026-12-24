@@ -148,3 +148,12 @@ def test_change_at_read_back_asks_for_another_day_and_desk_takeover_is_said(env)
     c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"})
     out = press(c, cid, "1")
     assert not out["gather"] and len(out["say"]) >= 2 and not fake.count("reattempt", "AWB0")
+
+
+def test_call_at_a_readback_says_what_pressing_1_confirms():
+    from app.voice import _open_readback, spoken
+    st = {"stage": "confirm", "pending": {"action": "rto"},
+          "confirm_text": "Understood. We will cancel the delivery and return your Kurta to boAt. Is that correct? (Yes/No)"}
+    said = _open_readback(st)
+    assert said and "return your Kurta" in said[0] and "?" not in said[0]
+    assert "https" not in spoken("Done. Payment link: https://pay.example/X Thank you!", menu_follows=False)

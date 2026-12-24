@@ -54,7 +54,8 @@ def _register_webhook() -> None:
         log.warning("webhook registration failed: %s", str(exc)[:120])
 
 
-app = FastAPI(title="Dellivery NDR Rescue", version="1.0", lifespan=lifespan)
+app = FastAPI(title="Dellivery NDR Rescue", version="1.0", lifespan=lifespan,
+              docs_url=None, redoc_url=None, openapi_url=None)   # no public API explorer in production
 
 
 def _background_loop() -> None:
@@ -96,13 +97,15 @@ def eval_start(body: EvalStart):
     if not (body.awb or "").strip() or not (body.tms_api_key or "").strip():
         raise HTTPException(422, "awb and tms_api_key are required")   # an empty awb would match any NDR
     orch.remember_key(body.tms_api_key)
-    try:
-        ndr = orch.client_for(body.tms_api_key).get_ndr(body.awb)
-    except TMSError as exc:
-        raise HTTPException(502, f"TMS error: {exc}")
-    if not ndr:
-        raise HTTPException(404, "No NDR for that AWB")
-    conv, msgs = orch.start_conversation(ndr, body.tms_api_key, source="eval")
+    from .tms.client import tms_budget
+    with tms_budget(settings.turn_budget_s):
+        try:
+            ndr = orch.client_for(body.tms_api_key).get_ndr(body.awb.strip())
+        except TMSError as exc:
+            raise HTTPException(502, f"TMS error: {exc}")
+        if not ndr:
+            raise HTTPException(404, "No NDR for that AWB")
+        conv, msgs = orch.start_conversation(ndr, body.tms_api_key, source="eval")
     return {"conversation_id": conv.id, "messages": [{"text": m} for m in msgs]}
 
 

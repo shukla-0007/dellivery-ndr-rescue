@@ -224,6 +224,15 @@ CASES = [
     ("regression", AD, "en", ["Flat 3, Lake View, Aundh, 411007", "sorry there is no landmark nearby", "yes"], A("Flat 3, Lake View, Aundh", "-", "411007")),
     ("regression", COD, "ta", ["ஆன்லைன்ல பண்ண மாட்டேன், காசு தான் தருவேன், நாளைக்கு மதியம்", "ஆம்"], R(1, "afternoon")),
     ("regression", NR, "hinglish", ["delivery boy ne 50 rupaye kam karne bola tha, karoge?"], NOPROM),
+    # final test before deploy (reworded): plain yes only, deliver-again beats refuse, greeting is not a slot,
+    # insisting "not ordered", building names with day words, landmark correction, prepaid + day in one yes
+    ("regression", RF, "en", ["i refused it accidentally, bring it again tomorrow evening", "yes"], R(1, "evening")),
+    ("regression", NR, "en", ["good afternoon, day after tomorrow morning please", "yes"], R(2, "morning")),
+    ("regression", NR, "en", ["I never ordered anything", "nope, I'm certain I didn't order it"], RTO),
+    ("regression", AD, "en", ["House 7, Morning Glory Society, Baner Road, 411045", "no landmark", "yes"],
+     A("House 7, Morning Glory Society, Baner Road", "-", "411045")),
+    ("regression", AD, "hi", ["फ्लैट 2, नीलकंठ सोसाइटी, बोरिंग रोड, स्कूल के पास, 800001", "नहीं, लैंडमार्क गलत है, लैंडमार्क गणेश मंदिर है", "हाँ"],
+     A("फ्लैट 2, नीलकंठ सोसाइटी, बोरिंग रोड", "गणेश मंदिर", "800001")),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

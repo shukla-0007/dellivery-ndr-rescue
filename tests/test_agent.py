@@ -580,3 +580,129 @@ def test_retest4_closing_words_hindi_remove_number_landmarks():
     assert understand("मेरा नंबर अपनी लिस्ट से हटा दो", "hi").has("stop")
     assert NO_LANDMARK_RE.search("nope, none around here")
     assert clean_landmark("add kar do Shiv Dairy") == "Shiv Dairy"
+
+
+# ---- final test before deploy (24 Dec): each with other wordings than the tester's -------------------------------
+def test_readback_needs_a_plain_yes():
+    for reply in ["ok sure, but the address is different now", "haan, lekin pata badal gaya hai", "will I get my money back?",
+                  "fine, but can he come at 11 exactly?", "ஆமா, ஆனா அட்ரஸ் மாறிடுச்சு"]:
+        c = Convo()
+        c.say("day after tomorrow evening")
+        c.say(reply)
+        assert not c.writes, reply
+    c = Convo()
+    c.say("day after tomorrow evening")
+    c.say("yes that's right, wednesday evening is perfect, thanks")
+    assert c.writes == ["reattempt"]
+
+
+def test_same_message_twice_is_not_a_yes():
+    c = Convo("CUSTOMER_REFUSED")
+    c.say("I did not order this, take it back")
+    c.say("I did not order this, take it back")
+    assert not c.writes
+
+
+def test_yes_stop_at_readback_opts_out_and_other_stops_dont():
+    c = Convo()
+    c.say("tomorrow morning")
+    c.say("ok stop")
+    assert c.writes == ["opt-out"]
+    for text in ["stop joking and bring it tomorrow evening", "please stop the cancellation, I need it"]:
+        c = Convo()
+        c.say(text)
+        assert "opt-out" not in c.writes, text
+
+
+def test_reminder_repeats_open_readback():
+    from app.agent.engine import reminder_message
+    c = Convo("CUSTOMER_REFUSED")
+    c.say("no need, send it back")
+    msg = reminder_message(c.ndr, c.state, c.brand)
+    assert "return" in msg.lower() and "still want" not in msg.lower()
+
+
+def test_change_of_mind_while_tms_is_down_drops_the_unsent_write():
+    c = Convo("CUSTOMER_REFUSED")
+    c.say("I don't want it")
+    c.fake.p500 = 1.0
+    c.say("yes")
+    c.fake.p500 = 0.0
+    c.say("wait no, keep it, bring it day after tomorrow afternoon")
+    c.say("yes")
+    assert c.writes == ["reattempt"]
+
+
+def test_prepaid_yes_with_a_day_keeps_both():
+    c = Convo("COD_NOT_READY", "hinglish")
+    c.say("online payment kar dunga")
+    c.say("haan aur parso subah bhej dena")
+    c.say("haan")
+    assert c.writes == ["payment-mode", "reattempt"]
+
+
+def test_greeting_refused_by_mistake_and_insisting_not_ordered():
+    c = Convo()
+    c.say("good evening, tomorrow morning works")
+    assert c.state["pending"]["slot"] == "morning"
+    c = Convo("CUSTOMER_REFUSED")
+    c.say("sorry I refused it by mistake, please send it again on wednesday evening")
+    assert c.state["pending"]["action"] == "reattempt"
+    c = Convo()
+    c.say("I didn't order anything")
+    c.say("no, I definitely never ordered it")
+    assert c.writes == ["rto"]
+
+
+def test_prepaid_without_a_day_stays_open():
+    c = Convo("COD_NOT_READY")
+    c.say("I'll pay online")
+    r = Engine(c.ndr, c.state, c.brand, c.ctx).handle("yes")
+    assert c.writes == ["payment-mode"] and r.status == "in_progress" and c.state["stage"] == "collect"
+
+
+def test_address_details_kept_and_contacts_dropped():
+    from app.agent.nlu import parse_address, understand
+    a = parse_address("Flat 4, Evening Glory Towers, Station Road, 411001")
+    assert "Evening Glory Towers" in a.line1
+    a = parse_address("ring 91234 56789 or mail me at a.b@example.com, I live at 5 Park Street, 700016")
+    assert a.line1 == "5 Park Street"
+    assert understand("411 001", "en").address.pincode == "411001"
+    assert not understand("could the courier come after 7?", "en").has("address")
+
+
+def test_landmark_correction_at_readback():
+    c = Convo("ADDRESS_ISSUE", "hi")
+    c.say("फ्लैट 9, ग्रीन पार्क, स्टेशन रोड, बैंक के पास, 411001")
+    c.say("नहीं, लैंडमार्क गलत है, लैंडमार्क शिव मंदिर है")
+    assert c.state["pending"]["landmark"] == "शिव मंदिर"
+
+
+def test_native_dates_and_late_today():
+    from app.agent.nlu import understand
+    assert understand("25 तारीख को सुबह", "hi").day.day_of_month == 25
+    assert understand("25ஆம் தேதி காலை", "ta").day.day_of_month == 25
+    assert understand("शुक्र को शाम", "hi").day.weekday == 4
+    late = datetime(2026, 12, 24, 16, 15, tzinfo=timezone.utc)      # Thu 21:45 IST
+    c = Convo(now=late)
+    r = c.say("bring it today please")
+    assert "too late" in r[0].lower()
+
+
+def test_cash_after_prepaid_goes_to_desk():
+    c = Convo("COD_NOT_READY")
+    c.say("send me the payment link")
+    c.say("yes")
+    r = Engine(c.ndr, c.state, c.brand, c.ctx).handle("actually I'll give cash to the delivery boy")
+    assert r.status == "needs_ops" and "can't switch it back" in r.replies[0]
+
+
+def test_yes_but_moved_asks_address_and_keeps_the_day():
+    c = Convo()
+    c.say("wednesday morning")
+    c.say("ok but we have shifted, new address")
+    c.say("Flat 9, Lake Town, Aundh, 411007")
+    c.say("no landmark")
+    c.say("yes")
+    c.say("yes")
+    assert c.writes == ["address", "reattempt"] and c.fake.ships["AWB1"]["next_attempt"]["slot"] == "morning"
