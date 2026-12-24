@@ -48,6 +48,31 @@ V = {
         "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बोल रही हूँ। हम आपका {item} देने आए थे, पर आपसे बात नहीं हो पाई।",
         "ta": "வணக்கம் {name}, இது {brand} டெலிவரி உதவி மையம். உங்கள் {item} டெலிவரி செய்ய வந்தோம், ஆனால் உங்களை தொடர்பு கொள்ள முடியவில்லை.",
     },
+    # the reason the parcel was not delivered, said truthfully per NDR reason
+    "intro_ADDRESS_ISSUE": {
+        "en": "Hello {name}, this is {brand} delivery support. Our courier could not find your address for your {item}.",
+        "hinglish": "Namaste {name}, main {brand} delivery support se bol rahi hoon. Courier ko aapke {item} ke liye aapka address nahi mila.",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बोल रही हूँ। कूरियर को आपके {item} के लिए आपका पता नहीं मिला।",
+        "ta": "வணக்கம் {name}, இது {brand} டெலிவரி உதவி மையம். உங்கள் {item} க்கு உங்கள் முகவரியை கூரியரால் கண்டுபிடிக்க முடியவில்லை.",
+    },
+    "intro_CUSTOMER_REFUSED": {
+        "en": "Hello {name}, this is {brand} delivery support. Our courier marked your {item} as refused, and we want to check that with you.",
+        "hinglish": "Namaste {name}, main {brand} delivery support se bol rahi hoon. Courier ne aapka {item} refused mark kiya hai, hum aapse confirm karna chahte hain.",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बोल रही हूँ। कूरियर ने आपका {item} लेने से मना किया हुआ दर्ज किया है, हम आपसे पुष्टि करना चाहते हैं।",
+        "ta": "வணக்கம் {name}, இது {brand} டெலிவரி உதவி மையம். உங்கள் {item} மறுக்கப்பட்டதாக கூரியர் குறித்துள்ளார், அதை உங்களிடம் உறுதிப்படுத்த விரும்புகிறோம்.",
+    },
+    "intro_COD_NOT_READY": {
+        "en": "Hello {name}, this is {brand} delivery support. Our courier could not collect the cash payment for your {item}.",
+        "hinglish": "Namaste {name}, main {brand} delivery support se bol rahi hoon. Courier aapke {item} ka cash payment nahi le paya.",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बोल रही हूँ। कूरियर आपके {item} का नकद भुगतान नहीं ले पाया।",
+        "ta": "வணக்கம் {name}, இது {brand} டெலிவரி உதவி மையம். உங்கள் {item} க்கான பணத்தை கூரியரால் பெற முடியவில்லை.",
+    },
+    "intro_FUTURE_DELIVERY_REQUESTED": {
+        "en": "Hello {name}, this is {brand} delivery support. You asked for your {item} to come later, so let's pick a day.",
+        "hinglish": "Namaste {name}, main {brand} delivery support se bol rahi hoon. Aapne apna {item} baad mein mangwaya tha, chaliye din chun lete hain.",
+        "hi": "नमस्ते {name}, मैं {brand} डिलीवरी सपोर्ट से बोल रही हूँ। आपने अपना {item} बाद में मंगवाया था, चलिए दिन चुन लेते हैं।",
+        "ta": "வணக்கம் {name}, இது {brand} டெலிவரி உதவி மையம். உங்கள் {item} ஐ பிறகு கொண்டு வரச் சொன்னீர்கள், ஒரு நாளை தேர்வு செய்வோம்.",
+    },
     "menu_open": {
         "en": "To get it delivered again, press 1. If you don't want it, press 2. To talk to our team, press 9. To stop all messages and calls, press 8.",
         "hinglish": "Dobara delivery ke liye 1 dabayein. Agar nahi chahiye, to 2 dabayein. Team se baat ke liye 9. Saare messages aur calls band karne ke liye 8.",
@@ -196,8 +221,11 @@ def twilio_signature_ok(url: str, params: dict, signature: str | None) -> bool:
 # ---------------------------------------------------------------------------
 # Menus: what the keypad means at each point of the conversation
 # ---------------------------------------------------------------------------
-def _day_options(now) -> list[date]:
-    return D.allowed_dates(now)[:7]
+def _day_options(now, state: dict | None = None) -> list[date]:
+    excluded = set((state or {}).get("excluded_dates") or [])
+    days = [d for d in D.allowed_dates(now) if d.isoformat() not in excluded
+            and any(D.slot_open(d, x, now) for x in D.SLOTS)]
+    return (days or D.allowed_dates(now))[:7]
 
 
 LABELS = {
@@ -245,7 +273,7 @@ def menu_options(state: dict, lang: str, allowed: tuple[str, ...], now) -> tuple
             return listed([{"key": str(i), "label": human_slot(sl, lang)}
                            for i, sl in enumerate(("morning", "afternoon", "evening"), 1)])
         if not draft.get("date"):
-            return listed([{"key": str(i), "label": human_date(d, lang)} for i, d in enumerate(_day_options(now), 1)],
+            return listed([{"key": str(i), "label": human_date(d, lang)} for i, d in enumerate(_day_options(now, state), 1)],
                           intro=vt("menu_day", lang, options="").strip())
     opts = [{"key": "1", "label": _lbl("again", lang)}, {"key": "2", "label": _lbl("return", lang)}]
     if "prepaid" in allowed and str(state.get("payment_mode") or "COD").upper() == "COD":
@@ -266,6 +294,8 @@ def text_for_key(state: dict, digit: str, now) -> str | None:
     if digit == "9":
         return "I want to talk to a person"
     if stage == "confirm":
+        if (state.get("pending") or {}).get("action") == "reattempt":
+            return {"1": "yes", "2": "no, a different day"}.get(digit)
         return {"1": "yes", "2": "no, I want to change it"}.get(digit)
     if state.get("asked") == "far_choice":
         return digit if digit in "1234" else None
@@ -273,7 +303,7 @@ def text_for_key(state: dict, digit: str, now) -> str | None:
         if draft.get("date") and not draft.get("slot"):
             return {"1": "morning", "2": "afternoon", "3": "evening"}.get(digit)
         if not draft.get("date"):
-            days = _day_options(now)
+            days = _day_options(now, state)
             if digit.isdigit() and 1 <= int(digit) <= len(days):
                 d = days[int(digit) - 1]
                 return f"{d.day} {d.strftime('%b')}"
@@ -430,7 +460,9 @@ def start_turn(conv_id: str, now=None) -> VoiceTurn:
         return VoiceTurn(lang=lang, say=[], gather=False)       # never speak to a customer who said STOP
     _event(conv_id, "VOICE_CALL_ANSWERED", {})
     v = _fmt_vars(ndr, brand, lang)
-    intro = vt("intro", lang, name=v.get("name", ""), brand=v.get("brand", ""), item=v.get("item", ""))
+    reason = str(ndr.get("reason_code") or "").upper()
+    key = f"intro_{reason}" if f"intro_{reason}" in V else "intro"
+    intro = vt(key, lang, name=v.get("name", ""), brand=v.get("brand", ""), item=v.get("item", ""))
     if _finished(state, status):
         # nothing left to choose: say why, so the call never just ends without a reason
         return VoiceTurn(lang=lang, say=[intro, why_finished(state, status, lang, v.get("ops", "")), vt("goodbye", lang)],
@@ -445,6 +477,11 @@ def key_turn(conv_id: str, digit: str | None, tries: int = 0, now=None) -> Voice
     state, status, ndr, brand, lang = _ctx(conv_id)
     if status == "opted_out" or state.get("stage") == "opted_out":
         return VoiceTurn(lang=lang, say=[], gather=False)
+    if _finished(state, status):
+        # e.g. the desk took over while the call was open: say so, don't just hang up
+        from .agent.engine import _fmt_vars
+        ops = _fmt_vars(ndr, brand, lang).get("ops", "")
+        return VoiceTurn(lang=lang, say=[why_finished(state, status, lang, ops), vt("goodbye", lang)], gather=False)
     now = now or _now()
     text = text_for_key(state, (digit or "").strip()[:1], now) if digit else None
     if not text:

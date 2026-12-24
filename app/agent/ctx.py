@@ -70,15 +70,16 @@ class TMSCtx:
             return {**same, "_recovered": False, "_attempts": 0, "_idempotency_key": None}
         if self.on_write_attempt:
             self.on_write_attempt(action, payload)
+        salt = payload.get("_salt")
         if action == "reattempt":
-            res = self.client.schedule_reattempt(self.awb, payload["date"], payload["slot"], "Rescued via chat")
+            res = self.client.schedule_reattempt(self.awb, payload["date"], payload["slot"], "Rescued via chat", salt=salt)
         elif action == "address":
             res = self.client.update_address(self.awb, payload["line1"], payload["landmark"], payload["city"],
-                                             payload["pincode"])
+                                             payload["pincode"], salt=salt)
         elif action == "payment-mode":
-            res = self.client.switch_to_prepaid(self.awb)
+            res = self.client.switch_to_prepaid(self.awb, salt=salt)
         elif action == "rto":
-            res = self.client.confirm_rto(self.awb, payload.get("reason", ""))
+            res = self.client.confirm_rto(self.awb, payload.get("reason", ""), salt=salt)
         elif action == "opt-out":
             res = self.client.opt_out(self.awb)
         else:

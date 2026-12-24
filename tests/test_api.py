@@ -230,3 +230,15 @@ def test_poller_finds_new_ndrs_on_the_last_page(env, monkeypatch):
     fake.ndrs["AWB999"] = {**fake.ndrs["AWB139"], "ndr_id": "N999", "awb": "AWB999"}
     fake.ships["AWB999"] = {**fake.ships["AWB139"], "awb": "AWB999"}
     assert orchestrator.poll_once("test-key") == 1          # the newest one, on the last page, in one cycle
+
+
+def test_address_a_then_b_then_a_is_written_again(env):
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    cid = start(c, "AWB2")["conversation_id"]
+    a = "new address: Flat 5, Rose Villa, Model Town, Delhi 110009"
+    b = "no wait, new address: House 9, Gali 3, Shakti Nagar, Delhi 110007"
+    for text in (a, "no landmark", "yes", b, "no landmark", "yes", a, "no landmark", "yes"):
+        send(c, cid, text)
+    assert fake.ships["AWB2"]["address"]["pincode"] == "110009"
+    assert fake.count("address", "AWB2") == 3

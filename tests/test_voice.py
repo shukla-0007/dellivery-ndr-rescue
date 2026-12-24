@@ -132,3 +132,19 @@ def test_call_on_a_finished_chat_says_why(env):
     c.post(f"/api/eval/conversations/{cid2}/messages", json={"text": "I want to talk to a person"})
     r2 = press(c, cid2, None)
     assert not r2["gather"] and "Our team is already handling" in " ".join(r2["say"])
+
+
+def test_change_at_read_back_asks_for_another_day_and_desk_takeover_is_said(env):
+    c, fake = env
+    cid = start(c, "AWB0")
+    press(c, cid, None)
+    press(c, cid, "1")
+    press(c, cid, "2")                             # second day
+    rb = press(c, cid, "3")                        # evening -> read-back
+    assert "press 1" in " ".join(rb["say"]).lower()
+    again = press(c, cid, "2")                     # change -> a different day, not the same read-back
+    assert again["gather"] and not fake.count("reattempt", "AWB0")
+    assert "choose a day" in " ".join(again["say"]).lower() and len(again["options"]) >= 2
+    c.post(f"/api/ops/conversations/{cid}/takeover", json={"agent": "fatima"})
+    out = press(c, cid, "1")
+    assert not out["gather"] and len(out["say"]) >= 2 and not fake.count("reattempt", "AWB0")

@@ -78,6 +78,15 @@ class LedgerCtx(TMSCtx):
     def write(self, action: str, payload: dict) -> dict:
         key = make_idempotency_key(self.client.api_key, self.awb, action, payload)
         row = self.s.query(WriteLedger).filter_by(idempotency_key=key).one_or_none()
+        latest = (self.s.query(WriteLedger).filter_by(tenant=self.conv.tenant, awb=self.awb, action=action, status="ok")
+                  .order_by(WriteLedger.id.desc()).first())
+        if row and row.status == "ok" and latest and latest.id != row.id:
+            # A, then B, now A again: A's old entry is not what the TMS holds now; write it again under a new key
+            salt = f"g{latest.id}"
+            payload = {**payload, "_salt": salt}
+            key = make_idempotency_key(self.client.api_key, self.awb, action, {k: v for k, v in payload.items()
+                                                                                if k != "_salt"} | {"_g": salt})
+            row = self.s.query(WriteLedger).filter_by(idempotency_key=key).one_or_none()
         if row and row.status == "ok":
             add_event(self.s, self.conv, self.awb, "TMS_WRITE_DEDUPED", {"action": action, "key": key})
             return dict(row.response or {})
@@ -303,6 +312,17 @@ def ops_action(conv_id: str, agent: str, body: dict) -> dict:
             pending = {"action": "rto", "reason": (body.get("reason") or "Return confirmed by the desk")[:200]}
         else:
             raise OpsActionError("action must be reattempt, address, prepaid or rto")
+        if action == "reattempt":
+            # two desk users at once, or the customer booked meanwhile: show the truth, don't claim a save
+            ship = client_for(key).get_shipment(conv.awb)
+            nxt = ship.get("next_attempt") or {}
+            if str(ship.get("status") or "").upper() == "REATTEMPT_SCHEDULED" and nxt and \
+                    (nxt.get("date"), nxt.get("slot")) != (pending["date"], pending["slot"]) and \
+                    body.get("replaces") != {"date": nxt.get("date"), "slot": nxt.get("slot")}:
+                raise OpsActionError(f"the TMS already has a re-attempt on {nxt.get('date')} ({nxt.get('slot')}); "
+                                     "refresh the page before changing it")
+            if body.get("replaces"):
+                conv.state = {**(conv.state or {}), "replace_booking": body["replaces"]}
         add_event(s, conv, conv.awb, "OPS_ACTION", {"agent": agent, "action": action})
         replies, status = _execute_outcome(s, conv, key, pending, sender=f"ops:{agent}")
         if conv.status == "human" or status in ("resolved",):
@@ -443,6 +463,10 @@ def release(conv_id: str) -> list[str]:
         prev = old.pop("status_before_takeover", "in_progress")
         add_event(s, conv, conv.awb, "HUMAN_RELEASED", {"agent": conv.handled_by})
         conv.handled_by = None
+        if conv.status == "opted_out" or old.get("stage") == "opted_out":
+            conv.state = {**old, "stage": "opted_out"}
+            conv.status = "opted_out"           # a STOP during the takeover stands, whatever the desk's screen shows
+            return []
         if old.get("stage") in FINAL_STAGES:
             conv.state = old
             conv.status = prev if prev not in ("needs_ops", "human") else "resolved"

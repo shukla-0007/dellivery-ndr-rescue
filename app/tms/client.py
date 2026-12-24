@@ -126,8 +126,14 @@ def _verify(action: str, payload: dict, shipment: dict) -> bool:
         return na.get("date") == payload.get("date") and na.get("slot") == payload.get("slot")
     if action == "address":
         addr = shipment.get("address") or {}
-        return (str(addr.get("pincode")) == str(payload.get("pincode"))
+        same = (str(addr.get("pincode")) == str(payload.get("pincode"))
                 and (addr.get("line1") or "").strip().lower() == (payload.get("line1") or "").strip().lower())
+        lm = (payload.get("landmark") or "").strip().lower()
+        if "landmark" in addr:
+            return same and (addr.get("landmark") or "").strip().lower() == lm
+        # the shipment doesn't show the landmark: a read-back can't prove a landmark was saved, so keep
+        # retrying with the same key (the TMS dedupes it) instead of calling it done
+        return same and lm in ("", "-")
     if action == "payment-mode":
         return str(shipment.get("payment_mode", "")).lower().startswith("prepaid")
     if action == "rto":
@@ -257,8 +263,10 @@ class TMSClient:
         return res
 
     # -- writes ---------------------------------------------------------------
-    def _write(self, awb: str, action: str, payload: dict) -> WriteResult:
-        key = make_idempotency_key(self.api_key, awb, action, payload)
+    def _write(self, awb: str, action: str, payload: dict, salt: str | None = None) -> WriteResult:
+        # salt: set when the same outcome is written again after a different one (address A, B, then A again),
+        # so the TMS doesn't replay the first response from its idempotency cache instead of applying it
+        key = make_idempotency_key(self.api_key, awb, action, {**payload, "_g": salt} if salt else payload)
         path = f"/v1/shipments/{awb}/{action}"
         last: Exception | None = None
         ambiguous = False
@@ -313,20 +321,21 @@ class TMSClient:
                 pass
         raise TMSUnavailable(f"POST {path} failed after {self.max_attempts} attempts: {last}")
 
-    def schedule_reattempt(self, awb: str, date: str, slot: str, note: str = "") -> WriteResult:
+    def schedule_reattempt(self, awb: str, date: str, slot: str, note: str = "", salt: str | None = None) -> WriteResult:
         payload = {"date": date, "slot": slot}
         if note:
             payload["note"] = note
-        return self._write(awb, "reattempt", payload)
+        return self._write(awb, "reattempt", payload, salt)
 
-    def update_address(self, awb: str, line1: str, landmark: str, city: str, pincode: str) -> WriteResult:
-        return self._write(awb, "address", {"line1": line1, "landmark": landmark, "city": city, "pincode": pincode})
+    def update_address(self, awb: str, line1: str, landmark: str, city: str, pincode: str,
+                       salt: str | None = None) -> WriteResult:
+        return self._write(awb, "address", {"line1": line1, "landmark": landmark, "city": city, "pincode": pincode}, salt)
 
-    def switch_to_prepaid(self, awb: str) -> WriteResult:
-        return self._write(awb, "payment-mode", {"mode": "prepaid"})
+    def switch_to_prepaid(self, awb: str, salt: str | None = None) -> WriteResult:
+        return self._write(awb, "payment-mode", {"mode": "prepaid"}, salt)
 
-    def confirm_rto(self, awb: str, reason: str) -> WriteResult:
-        return self._write(awb, "rto", {"reason": reason})
+    def confirm_rto(self, awb: str, reason: str, salt: str | None = None) -> WriteResult:
+        return self._write(awb, "rto", {"reason": reason}, salt)
 
     def opt_out(self, awb: str) -> WriteResult:
         return self._write(awb, "opt-out", {})

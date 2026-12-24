@@ -508,3 +508,22 @@ def test_slot_that_is_over_is_not_booked():
     c = Convo(now=late)
     r = c.say("today evening please")
     assert "too late" in r[0] and not c.writes
+
+
+def test_changing_back_to_the_first_booking_really_rebooks_it():
+    thu = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)      # Thu 15:00 IST
+    c = Convo(now=thu)
+    for text in ("tomorrow evening", "yes", "move it to saturday afternoon", "yes", "no wait, back to friday evening"):
+        c.say(text)
+    r = c.say("yes")
+    assert "Fri, 25 Dec" in r[0]
+    assert c.fake.ships["AWB1"]["next_attempt"] == {"date": "2026-12-25", "slot": "evening"}
+
+
+def test_leave_it_as_it_is_keeps_the_booking():
+    thu = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
+    c = Convo(now=thu)
+    for text in ("tomorrow evening", "yes", "can it be saturday morning?"):
+        c.say(text)
+    r = c.say("no leave it as it is")
+    assert "Fri, 25 Dec" in r[0] and c.writes == ["reattempt"] and c.state["stage"] == "done"

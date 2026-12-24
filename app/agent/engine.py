@@ -407,6 +407,11 @@ class Engine:
                 self.set_stage("collect", "in_progress")
             self.say("busy_ack", options=_date_options(self.ctx.now(), self.lang, s.get("excluded_dates")))
             return self.r
+        if s.get("told_no_promise") and "?" in text and u.has("yes") and not actionable and s["stage"] != "confirm":
+            # "so confirmed?" right after we said no to a discount: don't let a "Sure" sound like a yes to it
+            self.say("no_promise_short")
+            self.r.replies.append(t("q_schedule", self.lang))
+            return self.r
         if u.has("neighbour") and not s.get("told_neighbour"):
             s["told_neighbour"] = True
             self.say("neighbour_note")
@@ -497,6 +502,8 @@ class Engine:
             return self._reattempt_flow(u)
         new_action = any(u.has(i) for i in ("schedule", "far_date", "address", "pincode_only", "prepaid",
                                              "dont_want", "not_ordered", "reject_time"))
+        if out.get("action") == "rto" and (u.has("want_it") or u.has("dispute")):
+            return self._handoff_human()           # "please deliver it" after a confirmed return: a person decides
         if new_action and out.get("action") == "reattempt" and u.has("schedule") and not u.has("address"):
             nd = D.resolve_day(u.day, self.ctx.now()) if u.day else None
             if (nd and nd.isoformat() == out.get("date") and (not u.slot or u.slot == out.get("slot"))) or \
@@ -524,7 +531,7 @@ class Engine:
             self.say("status_booked" if out.get("action") == "reattempt" else "already_done",
                      summary=self._summary(out))
             return self.r
-        if u.has("yes") or u.has("greeting") or u.has("unknown") or u.has("thanks"):
+        if (u.has("thanks") or u.has("greeting") or u.has("yes")) and not u.has("unknown"):
             self.say("closing_thanks")
             return self.r
         self.say("already_done", summary=self._summary(out))
@@ -551,6 +558,36 @@ class Engine:
             self.set_stage("collect")
             return self._address_flow(AddressParse(), text)
         changes = self._has_new_details(u, pending)
+        if u.has("keep_as_is") and not changes and self.s.get("outcome") and self.s.get("replace_booking"):
+            # "no, leave it as it is": keep the booking we already have
+            out = self.s["outcome"]
+            self.s["pending"] = None
+            self.s.pop("replace_booking", None)
+            self.s["draft"].update({"date": out.get("date"), "slot": out.get("slot")})
+            self.set_stage("done", "resolved")
+            self.say("status_booked", summary=self._summary(out))
+            return self.r
+        if u.has("floor") and u.has("yes_but") and pending.get("action") == "reattempt" and self.allowed("address_update"):
+            # "haan par second floor pe aana, wo bhi likh do": add the floor to the address, keep the booking
+            cur = self.ndr.get("address") or {}
+            line = self.s.get("current_line1") or cur.get("line1") or ""
+            self.s["pending"] = None
+            self.s["draft"].update({"date": pending["date"], "slot": pending["slot"]})
+            self.s["schedule_after_address"] = True
+            self.set_stage("collect")
+            return self._address_flow(AddressParse(line1=f"{line}, {u.floor}", pincode=str(cur.get("pincode") or ""),
+                                                   landmark=(cur.get("landmark") or "-")), "")
+        if pending.get("action") == "reattempt" and u.has("other_day") and not changes:
+            # "no, a different day": forget this day and its slot, and offer the others
+            self.s["pending"] = None
+            self.set_stage("collect")
+            d = self.s["draft"]
+            self.s.setdefault("excluded_dates", [])
+            if pending.get("date") and pending["date"] not in self.s["excluded_dates"]:
+                self.s["excluded_dates"].append(pending["date"])
+            d.pop("date", None)
+            d.pop("slot", None)
+            return self._reattempt_flow(Understanding(intents=["want_it"]))
         if u.has("yes_but") and not changes:
             # "yes, but not home, bring it to my office": not a yes; find out what to change
             self.s["pending"] = None
@@ -1039,7 +1076,8 @@ class Engine:
     def _as_landmark(text: str) -> str:
         low = text.strip().lower().strip(" .!")
         from .nlu import NO_LANDMARK_RE
-        if low in {"no", "none", "nahi", "nahi hai", "no landmark", "koi nahi", "नहीं", "இல்லை", "na", "nothing"} \
+        if low in {"no", "none", "nahi", "nahi hai", "no landmark", "koi nahi", "नहीं", "இல்லை", "na", "nothing",
+                   "kuch na", "kuch nahi", "kuchh nahi", "कुछ नहीं", "koi na", "nope", "illa"} \
                 or NO_LANDMARK_RE.search(text):
             return "-"
         p = AddressParse()
@@ -1187,14 +1225,16 @@ class Engine:
                 self.set_stage("collect")
                 self.s["draft"].update({"date": pending["date"], "slot": pending["slot"]})
                 return self._reattempt_flow(Understanding(intents=["want_it"]))
+            seq = (self.s.get("write_seq") or {}).get(action, 0)
+            salt = {"_salt": f"c{seq}"} if seq else {}   # a change counter: A, B, A again is a new write, retries are not
             if action == "reattempt":
-                payload = {"date": pending["date"], "slot": pending["slot"]}
+                payload = {"date": pending["date"], "slot": pending["slot"], **salt}
                 if self.s.get("replace_booking"):
                     payload["replaces"] = self.s["replace_booking"]    # our own booking, changed by the customer
                 res = self.ctx.write("reattempt", payload)
             elif action == "address_update":
                 res = self.ctx.write("address", {"line1": pending["line1"], "landmark": pending["landmark"],
-                                                 "city": pending["city"], "pincode": pending["pincode"]})
+                                                 "city": pending["city"], "pincode": pending["pincode"], **salt})
             elif action == "prepaid":
                 res = self.ctx.write("payment-mode", {"mode": "prepaid"})
             elif action == "rto":
@@ -1214,6 +1254,9 @@ class Engine:
 
         self.s["outcome"] = {**pending}
         self.s["pending"] = None
+        ws = dict(self.s.get("write_seq") or {})
+        ws[action] = ws.get(action, 0) + 1
+        self.s["write_seq"] = ws
         if action == "reattempt":
             self.s.pop("replace_booking", None)
             self.s["booked"] = True

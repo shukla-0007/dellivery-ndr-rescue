@@ -200,10 +200,10 @@ T: dict[str, dict[str, str]] = {
         "ta": "சரி. அந்த முழு முகவரியை கட்டிடம்/பிளாட் எண் மற்றும் 6 இலக்க பின்கோடுடன் அனுப்புங்கள், நான் மாற்றுகிறேன்.",
     },
     "neighbour_note": {
-        "en": "Note: I can't add a hand-over to a neighbour in our system, so the courier will come to your address. If you won't be there, a neighbour can receive it at your door.",
-        "hinglish": "Note: Padosi ko dene ki instruction main system mein nahi daal sakta, courier aapke address par hi aayega. Aap na ho toh padosi aapke darwaze par le sakte hain.",
-        "hi": "ध्यान दें: पड़ोसी को देने का निर्देश मैं सिस्टम में नहीं डाल सकता, कूरियर आपके पते पर ही आएगा। आप न हों तो पड़ोसी आपके दरवाज़े पर ले सकते हैं।",
-        "ta": "குறிப்பு: பக்கத்து வீட்டாரிடம் கொடுக்கும் குறிப்பை எங்கள் அமைப்பில் சேர்க்க முடியாது, கூரியர் உங்கள் முகவரிக்கே வருவார். நீங்கள் இல்லையென்றால், பக்கத்து வீட்டார் உங்கள் வாசலில் பெற்றுக்கொள்ளலாம்.",
+        "en": "Note: I can't add a hand-over instruction (neighbour, guard) in our system, so the courier will come to your address. If you won't be there, someone there can receive it for you.",
+        "hinglish": "Note: Padosi ya guard ko dene ki instruction main system mein nahi daal sakta, courier aapke address par hi aayega. Aap na ho toh wahan koi bhi le sakta hai.",
+        "hi": "ध्यान दें: पड़ोसी या गार्ड को देने का निर्देश मैं सिस्टम में नहीं डाल सकता, कूरियर आपके पते पर ही आएगा। आप न हों तो वहाँ कोई भी ले सकता है।",
+        "ta": "குறிப்பு: பக்கத்து வீட்டார் அல்லது காவலாளியிடம் கொடுக்கும் குறிப்பை எங்கள் அமைப்பில் சேர்க்க முடியாது, கூரியர் உங்கள் முகவரிக்கே வருவார். நீங்கள் இல்லையென்றால், அங்கே யாராவது பெற்றுக்கொள்ளலாம்.",
     },
     "cash_ok": {
         "en": "Sure, you can pay cash to the courier. Which day works for you: {options}?",
