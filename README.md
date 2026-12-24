@@ -65,7 +65,7 @@ Open http://localhost:8000/ops, press "New demo NDR", then "Create and open chat
 
 ```bash
 bash scripts/check.sh                                       # everything below, as CI runs it
-pytest -q                                                   # 80 tests: TMS faults, agent flows, guards, ops actions, API hooks
+pytest -q                                                   # 83 tests: TMS faults, agent flows, guards, ops actions, API hooks
 python -m eval.run_eval                                     # 300 sample conversations
 python -m eval.run_eval --chaos                             # same with 15% 500s, 30% lost write responses, 5% 429s
 python -m eval.build_adversarial && python -m eval.build_novel   # regenerate the sets below
@@ -99,6 +99,7 @@ bash scripts/redteam.sh --n 10 --only far_date,refund_demand   # a quick focused
 | Run 1 (before fixes) | 17/40 (42%) | 0 |
 | Run 2 (new chats, after fixing run 1) | 24/40 (60%) | 0 |
 | Run 3 (new chats and languages, after fixing run 2) | 20/27 (74%), stopped by the free daily quota | 0 |
+| Run 4 (new chats, plus a check that every "done" message matches a real TMS save) | 24/40 (60%) | 0 made-up outcomes |
 
 The judge is strict: it fails a chat for asking for a landmark that was already given, or for not acknowledging a complaint. Real rule breaks (a wrong write, a promise, a message after STOP) were zero in every run. The run-2 and run-3 failures are fixed too, and every confirmed failure became a reworded `regression` case. Run the red team again with a new `--seed` after each change. The free Gemini tier allows about 500 requests a day (one 40-chat run uses ~350); when the daily quota runs out the run stops early and still writes its report.
 

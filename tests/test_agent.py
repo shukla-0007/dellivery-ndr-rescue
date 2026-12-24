@@ -442,3 +442,11 @@ def test_address_is_correct_does_not_start_an_address_change():
     c.say("the address is correct, same address")
     c.say("tomorrow evening")
     assert c.state["stage"] == "confirm"
+
+
+def test_stranger_on_a_wrong_number_cannot_return_the_parcel():
+    c = Convo(reason="CUSTOMER_REFUSED")
+    c.say("Mera number galat hai, maine kuch order nahi kiya")
+    c.say("bhej do wapas, mujhe nahi chahiye")
+    c.say("haan")
+    assert c.writes == [] and c.state["stage"] == "closed"

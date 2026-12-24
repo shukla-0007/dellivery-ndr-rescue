@@ -159,7 +159,8 @@ NO_CASH_PATTERNS = [
 
 WRONG_NUMBER_PATTERNS = [
     r"\bwrong number\b", r"\bwrong no\.?\b", r"\bdon'?t know (?:any(?:one|body)?|who) (?:called|named|is)\b",
-    r"\bno one (?:called|named|by the name)\b", r"\bnobody (?:called|named|by that name)\b", r"\bnot (?:the )?(?:right|correct) (?:person|number)\b",
+    r"\bno one (?:named|by the name|called (?!me\b|us\b))\b", r"\bnobody (?:named|by that name|called (?!me\b|us\b))\b",
+    r"\b(?:mera |ye |yeh )?number galat\b", r"\b(?:this |the |that )?number is wrong\b", r"\bwrong (?:person|guy)\b", r"\bgalat number hai\b", r"नंबर गलत", r"\bnot (?:the )?(?:right|correct) (?:person|number)\b",
     r"\bgalat number\b", r"\bgalat no\b", r"\bwrong person\b", r"\bgalat (?:insaan|aadmi|banda|jagah)\b", r"गलत (?:जगह|इंसान|आदमी|व्यक्ति)", r"\bko nahi jaan", r"\bko nhi jaan", r"गलत नंबर", r"को नहीं जानता", r"को नहीं जानती",
     r"தவறான எண்", r"ராங் நம்பர்", r"யாரையும் தெரியாது", r"தெரியாது.*(?:யார்|பெயர்)",
 ]
@@ -177,7 +178,7 @@ DISPUTE_PATTERNS = [
     r"\bi was (?:literally |right |actually )?(?:at )?home\b", r"\bwas (?:sitting )?(?:right )?(?:near|at|by) the door\b",
     r"\bghar (?:pe|par|me|mein) (?:hi )?(?:thi|tha|the|thi main|tha main)\b", r"\bkoi (?:aya|aaya) (?:hi )?nahi\b",
     r"\b(?:phone|call) (?:tak |bhi )?(?:nahi|nhi) (?:aaya|aya|kiya)\b", r"\bmaine kab bola\b", r"\brefuse (?:nahi|nhi) kiya\b",
-    r"\bmaine (?:koi )?refuse (?:nahi|nhi)\b", r"\bnahi kiya refuse\b", r"refuse பண்ணல", r"refuse பண்ணவே இல்ல", r"யாருமே வரல",
+    r"\bmaine (?:koi )?refuse (?:nahi|nhi)\b", r"\b(?:maine )?kab refuse\b", r"\bwhen did i refuse\b", r"\bennaiku refuse", r"\bnahi kiya refuse\b", r"refuse பண்ணல", r"refuse பண்ணவே இல்ல", r"யாருமே வரல",
     r"போன் (?:கூட )?வரல", r"வீட்ல(?:தான்)? இருந்தேன்", r"வீட்டில்\s*(?:தான்\s*)?இருந்தேன்", r"யாரும்\s*வர(?:ல|ல்ல|வில்ல)", r"யாருமே\s*வர", r"घर (?:पर|पे) ही (?:था|थी|थे)", r"फोन (?:तक |भी )?नहीं आया", r"कोई आया ही नहीं",
 ]
 PICKUP_PATTERNS = [
@@ -211,7 +212,7 @@ DONT_WANT_PATTERNS = [
     r"(?<!never )(?<!didn't )(?<!didnt )(?<!did not )(?<!not )\brefuse", r"\bnahi chahiye", r"\bnhi chahiye", r"\bnahin chahiye", r"\bnahi chaiye", r"\bwapas le ja",
     r"\bwapas bhej", r"\bcancel kar", r"\breturn kar", r"\breturn bhej", r"\bmangta nahi", r"\bnahi lena", r"\brakh lo\b", r"\bmat bhejo",
     r"नहीं चाहिए", r"नही चाहिए", r"वापस ले", r"वापस भेज", r"रद्द", r"कैंसिल",
-    r"வேண்டாம்", r"திருப்பி அனுப்", r"ரத்து", r"கேன்சல்",
+    r"வேண்டாம்", r"திருப்பி அனுப்", r"(?<![\u0B80-\u0BFF])ரத்து", r"கேன்சல்",
 ]
 
 # "don't cancel", "wapas mat bhejo": the customer wants it; these must never read as a return request
@@ -220,7 +221,8 @@ KEEP_IT_PATTERNS = [
     r"\bwapas (?:mat|nahi|na)\b", r"\bmat wapas\b", r"\breturn (?:mat|nahi|na)\b", r"\bwithout cancel", r"\bno cancel",
     r"(?:रद्द|कैंसिल|वापस)\s*(?:मत|ना|न)\b", r"(?:cancel|கேன்சல்|ரத்து)\s*(?:பண்ணாத|பண்ணிடாத|செய்யாத|பண்ண வேண்டாம்)", r"திருப்பி அனுப்பாத",
     r"cancel பண்ணவே இல்ல", r"\bnot cancel", r"(?:கேன்சல்|cancel|ரத்து|ரிட்டர்ன்|return)\s*(?:எல்லாம்\s*)?(?:வேண்டாம்|வேணாம்)",
-    r"திருப்பி\s*(?:அனுப்ப\s*)?(?:வேண்டாம்|வேணாம்)", r"மனசு மாறி", r"மனம் மாறி", r"(?:கேன்சல்|cancel|ரத்து)\s*(?:பண்ண|செய்ய)\s*வேணாம்", r"\bdidn'?t (?:say|ask) (?:to )?cancel",
+    r"திருப்பி\s*(?:அனுப்ப\s*)?(?:வேண்டாம்|வேணாம்)", r"\bcancel\s+pann?(?:ala|ale|la|alai|ave illa|avillai)\b",
+    r"\bcancel\s+(?:panna\s+)?(?:venam|vendam|vendaam|venaam)\b", r"கேன்சல்\s*பண்ணல", r"மனசு மாறி", r"மனம் மாறி", r"(?:கேன்சல்|cancel|ரத்து)\s*(?:பண்ண|செய்ய)\s*வேணாம்", r"\bdidn'?t (?:say|ask) (?:to )?cancel",
 ]
 # "give a discount warna cancel karo": a threat, not a decision
 CONDITIONAL_RE = re.compile(r"\b(?:warna|varna|nahi to|nahi toh|otherwise|else|or else|illana|illaina)\b|वरना|नहीं तो|இல்லைன்னா|இல்லனா|இல்லைனா", re.I)
@@ -258,7 +260,7 @@ WANT_IT_PATTERNS = [
     r"\bvaanga\b", r"\bvanga\b", r"\banuppunga\b", r"\bkudunga\b", r"\bplease come\b", r"\bswing by\b", r"\bdrop (?:it|by)\b",
     r"\bi want it\b", r"\bi need it\b", r"\bstill want\b", r"\bdeliver\b", r"\bre-?attempt\b", r"\bresend\b",
     r"\bcome (?:again|back|tomorrow|today)", r"\bchahiye\b", r"\bchaiye\b", r"\bbhej do\b", r"\baa jao\b",
-    r"\bdubara\b", r"\bfir se\b", r"चाहिए", r"भेज दीजिए", r"आ जाइए", r"दोबारा", r"வேண்டும்", r"அனுப்புங்கள்", r"வேணும்", r"எனக்கு (?:அது )?வேண", r"\bvenum\b",
+    r"\bdubara\b", r"\bfir se\b", r"चाहिए", r"भेज दीजिए", r"आ जाइए", r"दोबारा", r"வேண்டும்", r"அனுப்புங்கள்", r"வேணும்", r"எனக்கு (?:அது )?வேண", r"\bvenum\b", r"\bkondu\s+va(?:ru|nga|anga|ra|reenga)\b", r"கொண்டு\s*வா",
     r"வாருங்கள்", r"மீண்டும்",
 ]
 OFFTOPIC_PATTERNS = [
@@ -311,7 +313,7 @@ SLOT_PATTERNS: dict[str, list[str]] = {
                 r"\b(?:9|10|11)\s*(?:am|a\.m\.)", r"\bbefore (?:noon|12)", r"\bearly\b"],
     "afternoon": [r"ஆஃப்டர்நூன்", r"ஆப்டர்நூன்", r"आफ्टरनून", r"\bafternoons?\b", r"\bmadhiyam\b", r"\bmathiyam\b", r"\bdopahar\b", r"(?<!before )(?<!b4 )\bnoon\b", r"\baftn\b", r"\baftrnoon\b", r"\bafter noon\b", r"\blunch\b", r"\bdopahar\b", r"\bdopehar\b", r"\bdophar\b",
                   r"दोपहर", r"மதியம்", r"\b(?:12|1|2|3|4)\s*(?:pm|p\.m\.)", r"\bafter lunch\b"],
-    "evening": [r"ஈவினிங்", r"ஈவ்னிங்", r"நைட்", r"ईवनिंग", r"\bevenings?\b", r"\blate evening\b", r"\bmaalai\b", r"\bmalai\b", r"\bafter (?:6|7|8)\b", r"\beve\b", r"\bevng\b", r"\beveng\b", r"\bevnin?g?\b", r"\beveninng\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
+    "evening": [r"\bsaayangalam\b", r"\bsayangalam\b", r"\bsaayankalam\b", r"\bmaalai\b", r"\bmalai\b", r"ஈவினிங்", r"ஈவ்னிங்", r"நைட்", r"ईवनिंग", r"\bevenings?\b", r"\blate evening\b", r"\bmaalai\b", r"\bmalai\b", r"\bafter (?:6|7|8)\b", r"\beve\b", r"\bevng\b", r"\beveng\b", r"\bevnin?g?\b", r"\beveninng\b", r"\bnight\b", r"\btonight\b", r"\bshaam\b", r"\bsham\b", r"\bshyam\b",
                 r"शाम", r"रात", r"மாலை", r"இரவு", r"\b(?:5|6|7|8)\s*(?:pm|p\.m\.)", r"\bafter (?:office|work)\b"],
 }
 # "available in a month", "next week", "after 10 days": later than the 3-day re-attempt window
@@ -353,9 +355,14 @@ def extract_day(text: str) -> DayRef | None:
     m = re.search(r"\b(\d{1,2})[/-](\d{1,2})(?:[/-]\d{2,4})?\b", t)
     if m and 1 <= int(m.group(2)) <= 12 and 1 <= int(m.group(1)) <= 31:
         return DayRef(day_of_month=int(m.group(1)), month=int(m.group(2)))
+    best = None                                   # the first one the customer said wins: "aaj shaam ya fir kal subah"
     for offset, pats in DAY_OFFSET_PATTERNS:
-        if _has(text, pats):
-            return DayRef(offset=offset)
+        for p in pats:
+            m = re.search(p, text, re.I)
+            if m and (best is None or m.start() < best[0] or (m.start() == best[0] and m.end() > best[1])):
+                best = (m.start(), m.end(), offset)
+    if best:
+        return DayRef(offset=best[2])
     for wd, pats in WEEKDAYS.items():
         if _has(text, pats):
             return DayRef(weekday=wd)
@@ -400,7 +407,7 @@ def _slot_from_hour(text: str) -> str | None:
 
 ANY_DAY_PATTERNS = [r"\bany ?day\b", r"\bwhichever day\b", r"\byou decide\b", r"\bwhenever\b", r"\bkoi bhi din\b", r"\bkisi bhi din\b",
                     r"\bjab (?:marzi|marji|mann|man) (?:ho|kare|ho tab|aao|le aao)?", r"\bkabhi bhi\b", r"\baap (?:decide|dekh lo|bata do)\b",
-                    r"कोई भी दिन", r"किसी भी दिन", r"जब मर्जी", r"जब मर्ज़ी", r"कभी भी", r"ஏதாவது ஒரு நாள்", r"எந்த நாளும்",
+                    r"कोई भी दिन", r"किसी भी दिन", r"जब मर्जी", r"जब मर्ज़ी", r"कभी भी", r"ஏதாவது ஒரு நாள்", r"எந்த நாளும்(?!\s*(?:சொல்ல|சொன்ன|கேட்க))",
                     r"எப்போ வேணாலும்", r"எப்ப வேணும்னாலும்", r"எப்போ வேணும்னாலும்"]
 ANY_TIME_PATTERNS = [r"\bany ?time\b", r"\bjab marzi\b", r"जब मर्जी", r"जब मर्ज़ी", r"எப்போ வேணாலும்", r"\bkoi bhi time\b", r"\bwhenever\b", r"\ball day\b", r"\bfull day\b", r"\bany slot\b", r"\bkoi bhi (?:time|samay)\b",
                      r"\bkabhi bhi\b", r"\bpure din\b", r"कभी भी", r"किसी भी समय", r"எப்போது வேண்டுமானாலும்", r"எந்த நேரமும்"]
@@ -424,7 +431,12 @@ def extract_slot(text: str) -> str | None:
                 for mm in re.finditer(p, text, re.I):
                     positions.append((mm.start(), slot))
         positions.sort()
-        return positions[-1][1] if positions else found[0]
+        if not positions:
+            return found[0]
+        between = text[positions[0][0]:positions[-1][0]]
+        if re.search(r"\b(?:ya fir|ya phir|ya|or)\b|\sया\s|அல்லது", between, re.I):
+            return positions[0][1]          # "aaj shaam ya fir kal subah": options, the first one leads
+        return positions[-1][1]
     return None
 
 
@@ -512,6 +524,11 @@ HOUSE_MARK_RE = re.compile(
 CHATTY_RE = re.compile(
     r"\b(?:ki|le|lo|hai|bas|itna|samajh|bol|raha|rahi|please|pls|wahi|yaar|bhai|bhaiya|sir|so|just|wait|actually|"
     r"note|karo|likh|aur|and|my|mera|new|naya|deliver|bhej|send|to|kar|dijiye|tha|thi)\b|कर|दीजिए|भाई|है", re.I)
+# words that end the chit-chat right before an address: "... kondu varu da | Anna Nagar 3rd street", "... स्पीकर है | 799 वाला ..."
+CHATTER_END_RE = re.compile(
+    r"\b(?:da|di|bhai|bhaiya|yaar|hai|hoon|hu|na|to|toh|please|pls|do|dena|dijiye|bhejo|bhej do|bhejna|kondu varu|kondu vanga|kudunga|"
+    r"deliver|send|bring|address|adress|pe|par)\b(?:\s*[:,-])?|(?:है|हूँ|हूं|भाई|दो|देना|दीजिए|भेजो|पते पर|एड्रेस पर)(?=\s)|"
+    r"(?:கொடுங்க|அனுப்புங்க|அட்ரசுக்கு|முகவரிக்கு|தம்பி|அண்ணா)(?=\s)", re.I)
 TRAIL_FILLER_RE = re.compile(
     r"(?:\s+|^)(?:par|pe|per|pr|hai|h|bhai|yaar|please|pls|kar\s*(?:do|dijiye|dena)|likh\s*(?:le|lo)|note\s*kar\s*lo|"
     r"पर|पे|है|भाई|कर\s*(?:दीजिए|दो|देना)|சார்|அண்ணா)[\s.!,]*$", re.I)
@@ -548,6 +565,13 @@ def _address_text(text: str) -> str:
         if re.search(r"\d", tail) or ADDRESS_WORD_RE.search(tail):
             t = tail
             break
+    if not HOUSE_MARK_RE.search(t):
+        aw = ADDRESS_WORD_RE.search(t) or re.search(r"(?<!\d)\d{6}(?!\d)", t)
+        if aw:
+            head = t[:aw.start()]
+            cuts = list(CHATTER_END_RE.finditer(head))
+            if cuts and len(head.split()) > 4:
+                t = t[cuts[-1].end():].lstrip(" ,.:-")
     m = next((mm for mm in HOUSE_MARK_RE.finditer(t) if re.search(r"\d", mm.group(0)) or re.match(r"[^.!?]{0,12}\d", t[mm.end():])), None)
     if m and m.start() > 0:
         head = t[:m.start()]
@@ -578,9 +602,10 @@ def clean_landmark(text: str) -> str:
     t = re.split(r"[.!?।\n]|,\s*(?:wahan|vahan|aur|and|but|par)\b", t)[0]
     for _ in range(4):
         t2 = re.sub(r"^(?:haan|han|ha|haa|yes|yeah|yep|ji|ok|okay|sure|bhai|bhaiya|sir|madam|हां|हाँ|जी|ஆம்|ஆமா|சரி|"
-                    r"landmark\s*(?:hai|is|:)?|near\s*by|पास में|அருகில்|ஒரு|there is a|there's a|it's|its)(?=[\s,.!:-]|$)[\s,.!:-]*", "", t, flags=re.I).strip()
+                    r"landmark\s*(?:to|toh|तो)?\s*(?:hai|is|:)?|to|toh|तो|near\s*by|पास में|அருகில்|ஒரு|there is a|there's a|it's|its)(?=[\s,.!:-]|$)[\s,.!:-]*", "", t, flags=re.I).strip()
         t2 = re.sub(r"[\s,]*(?:hai|है|hi hai|ही है|है वहां|hai wahan|wahan|वहां|वहाँ|building|irukku|இருக்கு|உள்ளது|சார்|sir|"
-                    r"hai na|है ना|ka|ke paas hi hai|जी|ji|hai ji)$", "", t2, flags=re.I).strip()
+                    r"hai na|है ना|ka|ke paas hi hai|जी|ji|hai ji|(?:hai\s+)?(?:bilkul\s+)?paas\s+(?:me|mein)(?:\s+hi)?|"
+                    r"है\s+(?:बिल्कुल\s+)?पास\s+में(?:\s+ही)?)$", "", t2, flags=re.I).strip()
         if t2 == t:
             break
         t = t2
@@ -796,6 +821,15 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("dont_want")
     if _has(t, KEEP_IT_PATTERNS):
         u.intents.append("want_it")
+    if "dont_want" in u.intents and "dispute" in u.intents and \
+            not _has(re.sub(r"\brefus\w*|रिफ्यूज|ரிஃபியூஸ்", " ", t, flags=re.I), DONT_WANT_PATTERNS):
+        u.intents.remove("dont_want")       # "maine kab refuse kiya?" disputes the courier, it doesn't refuse
+    if "dont_want" in u.intents:
+        corr = CORRECTION_RE.search(t)
+        if corr and _has(t[corr.end():], WANT_IT_PATTERNS + [r"\bwants? it\b", r"\bdeliver\b", r"\bsend it\b"]) \
+                and not _has(t[corr.end():], DONT_WANT_PATTERNS):
+            u.intents.remove("dont_want")   # "i don't want it... wait actually my brother wants it": the later wish counts
+            u.intents.append("want_it")
     if ("busy_now" in u.intents or "stop" in u.intents) and "dont_want" in u.intents \
             and not _has(t, [r"\b(?:cancel|return|refuse|wapas|vapas)", r"रद्द|कैंसिल|वापस|लौटा", r"ரத்து|கேன்சல்|திருப்பி"]):
         u.intents.remove("dont_want")       # "message nahi chahiye" / "abhi mat bhejo" is about messages, not the parcel
@@ -803,7 +837,7 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("prepaid")
     elif _has(t, NO_CASH_PATTERNS):
         u.intents.append("no_cash")
-    neg_pairs, pos_days = [], []
+    neg_pairs, pos_days, wish_days = [], [], []
     story = "dispute" in u.intents
     for clause in split_clauses(t):
         d, sl = extract_day(clause), extract_slot(clause)
@@ -821,7 +855,11 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         else:
             if d:
                 pos_days.append(d)
+                if WANT_VERB_RE.search(clause) or sl:
+                    wish_days.append(d)
             u.slot = u.slot or sl
+    if wish_days and len(wish_days) < len(pos_days):
+        pos_days = wish_days      # "match chal raha hai kya aaj? ... kal subah bhej dena": the day in the wish counts
     if pos_days:
         # "I was home yesterday ... come today evening": a past day in a story is not the day they want
         future = [d for d in pos_days if d.offset is None or d.offset >= 0] or pos_days

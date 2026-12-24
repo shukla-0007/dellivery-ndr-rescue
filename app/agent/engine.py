@@ -55,6 +55,12 @@ class BrandConfig:
     sign_off: str = ""
 
 
+def _addressy(line: str) -> bool:
+    from .nlu import ADDRESS_WORD_RE
+    looks = HOUSE_MARK_RE.search(line) or ADDRESS_WORD_RE.search(line) or re.search(r"\d+\s*[,/-]?\s*\w", line)
+    return bool(looks) and not re.search(r"\b(?:wait|check|pincode|pin|forgot|let me)\b", line, re.I)
+
+
 def _norm_addr(x: str | None) -> str:
     return re.sub(r"[^a-z0-9\u0900-\u097F\u0B80-\u0BFF]", "", (x or "").lower())
 
@@ -375,8 +381,8 @@ class Engine:
             if s["stage"] == "closed":
                 return self.r              # already apologised and closed; no repeat
             return self._wrong_number()
-        if s["stage"] == "closed" and not actionable:
-            return self.r
+        if s["stage"] == "closed" and (not actionable or s.get("closed_reason") == "wrong_number"):
+            return self.r          # a stranger on a wrong number can't return or rebook someone else's parcel
         if s["stage"] == "closed" and actionable:
             self.set_stage("collect", "in_progress")   # the customer came back with something we can do
         if s["stage"] == "done":
@@ -426,6 +432,7 @@ class Engine:
     def _wrong_number(self) -> TurnResult:
         """Not our customer. Never return the parcel on a stranger's word: stop, and let the desk verify."""
         self.say("wrong_number")
+        self.s["closed_reason"] = "wrong_number"
         self.r.events.append(("WRONG_NUMBER", {}))
         self.set_stage("closed", "needs_ops")
         return self.r
@@ -584,6 +591,11 @@ class Engine:
         if s["stage"] == "open":
             self.set_stage("collect", "in_progress")
 
+        d0 = s["draft"]
+        if u.has("dispute") and s.get("focus") == "address" and s.get("asked_landmark") and d0.get("line1") \
+                and d0.get("pincode") and not d0.get("landmark") and find_landmark(text):
+            self._answer_questions(u)          # "landmark toh Mother Dairy hai... par courier aaya hi nahi"
+            return self._address_flow(AddressParse(landmark=find_landmark(text)), text)
         if u.has("dispute"):
             self.r.events.append(("COURIER_DISPUTE", {"reason_code": self.ndr.get("reason_code")}))
             s["focus"] = "reattempt"
@@ -947,8 +959,8 @@ class Engine:
         s = self.s
         s["focus"] = "address"
         d = s["draft"]
-        if a.line1 and (not d.get("line1") or len(a.line1) > 4):
-            d["line1"] = a.line1
+        if a.line1 and (not d.get("line1") or (len(a.line1) > 4 and _addressy(a.line1))):
+            d["line1"] = a.line1     # a later "pincode... wait let me check 411006" must not replace a good line
         if a.landmark:
             d["landmark"] = a.landmark
         if a.bad_pincode:

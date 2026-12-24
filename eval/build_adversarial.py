@@ -191,6 +191,15 @@ CASES = [
     ("regression", NR, "hinglish", ["do din baad bhejna shaam ko", "haan"], R(2, "evening")),
     ("regression", NR, "hi", ["अब कोई मैसेज नहीं चाहिए"], OPT),
     ("regression", RF, "en", ["ok fine, then send it to Flat 7, Rose Villa, Baner 411045", "yes"], A("Flat 7, Rose Villa, Baner", "-", "411045")),
+    # red team run 4 (reworded): Tamil "didn't cancel", first-said day wins, wish clause day, correction, chatter before an address
+    ("regression", NR, "ta", ["நான் cancel pannave illa, speaker venum, naalaiku saayangalam kondu vaanga", "சரி"], R(1, "evening")),
+    ("regression", NR, "hinglish", ["parso dopahar bhej do ya phir kal shaam bhi chalega", "haan"], R(2, "afternoon")),
+    ("regression", NR, "hinglish", ["kal match hai kya? khair parso subah bhej dena", "haan"], R(2, "morning")),
+    ("regression", NR, "en", ["I don't need it now... wait actually my sister wants it, send it day after tomorrow evening", "yes"], R(2, "evening")),
+    ("regression", NR, "ta", ["அந்த நேரத்துக்கு நான் வீட்ல இருப்பேன், நாளைக்கு மதியம் கொண்டு வாங்க", "ஆம்"], R(1, "afternoon")),
+    ("regression", RF, "hinglish", ["maine kab refuse kiya bhai? kal shaam ko bhej do", "haan"], R(1, "evening")),
+    ("regression", RF, "en", ["sorry who is this, this number is wrong, I never ordered"], {"action": "wrong_number"}),
+    ("regression", RF, "hi", ["भाई मेरा पार्सल है 499 वाला, इस पते पर दे देना शास्त्री नगर रोड पटना 800023", "हाँ"], A("शास्त्री नगर रोड पटना", "-", "800023")),
 ]
 
 # Held-out cases: written after the rules were tuned on CASES and never used for tuning.

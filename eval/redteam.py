@@ -221,7 +221,7 @@ def make_ndr(i: int, lang: str, reason: str, brand: str) -> dict:
 
 
 CLAIMS = {"done_reattempt": "reattempt", "done_reattempt_prepaid": "reattempt", "done_address": "address",
-          "done_prepaid": "prepaid", "done_rto": "rto"}
+          "done_prepaid": "payment-mode", "done_rto": "rto"}
 
 
 def _claim_prefixes(key: str) -> list[str]:
