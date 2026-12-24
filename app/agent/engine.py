@@ -22,7 +22,7 @@ from ..tms.client import TMSUnavailable, TMSValidationError
 from .ctx import AlreadyActioned
 from .pincodes import region as pin_region, same_region
 from . import dates as D
-from .nlu import HOUSE_MARK_RE, find_landmark, NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand, plain_yes, CONTRAST_RE, ADDRESS_CHANGED_RE, norm
+from .nlu import HOUSE_MARK_RE, find_landmark, NEGATION_RE, roman_language_switch, AddressParse, Understanding, detect_language, understand, plain_yes, restates, CONTRAST_RE, ADDRESS_CHANGED_RE, norm
 from .templates import human_date, human_slot, t
 
 log = logging.getLogger("agent")
@@ -248,10 +248,7 @@ class Engine:
         self.r.events.append(("NLU", {"intents": u.intents, "lang": u.language}))
         u = self._maybe_llm(u, text)
         self._drop_same_address(u, text)
-        was_confirm = s["stage"] == "confirm"
         self._route(u, text)
-        if s["stage"] == "confirm" and not was_confirm:
-            s["confirm_opened_by"] = norm(text).lower().strip()   # the same message again is not a yes
         self._loop_guard()
         return self.r
 
@@ -526,6 +523,10 @@ class Engine:
         out = s.get("outcome") or {}
         if u.has("human"):
             return self._handoff_human()
+        if out.get("action") == "rto" and (u.has("discount") or re.search(r"\brefund|paisa wapas|पैसे वापस|रिफंड|ரீஃபண்ட்|பணம் திரும்ப", text, re.I)) \
+                and str(self.ndr.get("payment_mode") or "COD").upper() == "COD" and not self.s.get("prepaid_done"):
+            self.say("rto_refund_q")          # "when will I get my refund?": a COD return charged nothing; say so honestly
+            return self.r
         if s.get("asked_day_after") and (u.has("schedule") or u.has("yes") or u.has("want_it")) \
                 and not any(u.has(i) for i in ("dont_want", "not_ordered", "no")):
             # we asked "which day?" right after an address change or prepaid switch
@@ -588,10 +589,6 @@ class Engine:
     # -- confirmation -------------------------------------------------------------
     def _on_confirm(self, u: Understanding, text: str) -> TurnResult:
         pending = self.s.get("pending") or {}
-        if self.s.get("confirm_opened_by") and norm(text).lower().strip() == self.s["confirm_opened_by"]:
-            # the message that opened this read-back, sent (or delivered) twice: it answers nothing, so ask again
-            self.say("confirm_reask")
-            return self.r
         if pending.get("action") == "address_update" and u.has("no_landmark") and not u.has("address") \
                 and not u.has("schedule"):
             self.s["draft"]["landmark"] = "-"    # "no landmark" at the read-back: drop it and read back again
@@ -662,7 +659,8 @@ class Engine:
         if u.has("yes") and not u.has("no") and not changes and plain:
             return self._execute(pending)
         doubt = bool(CONTRAST_RE.search(norm(text)))
-        if not changes and not u.has("no") and not doubt and self._reaffirms(u, pending):
+        if not changes and (not u.has("no") or pending.get("action") == "rto") and not doubt \
+                and self._reaffirms(u, pending, text):
             if u.has("discount") and not self.s.get("told_no_promise"):
                 self.say("no_promise_short")
             return self._execute(pending)
@@ -673,7 +671,7 @@ class Engine:
             self.s["told_no_promise"] = True
             self.say("no_promise_short")
         if pending.get("action") == "rto" and u.has("not_ordered") and not u.has("want_it") and not u.has("schedule") \
-                and "?" not in text:
+                and restates(text, "rto"):
             # "No, I never ordered it, I'm sure" after the family check: they insist, so we return it (Ritu: don't fight)
             return self._execute(pending)
         if changes or u.has("prepaid") or u.has("not_ordered") or u.has("dont_want"):
@@ -732,11 +730,16 @@ class Engine:
                                           "want_it", "no", "keep_it")) or self._has_new_details(u, pend)
         return self._contradicts(u, pend) or self._has_new_details(u, pend)
 
-    def _reaffirms(self, u: Understanding, pending: dict) -> bool:
-        """"send it tomorrow morning then" to "tomorrow morning, correct?" is a yes; so is "any day is fine"."""
+    def _reaffirms(self, u: Understanding, pending: dict, text: str = "") -> bool:
+        """"send it tomorrow morning then" to "tomorrow morning, correct?" is a yes; so is "any day is fine".
+        Only a pure restatement counts: every word must be a yes word or about this very outcome."""
         act = pending.get("action")
         if act == "rto":
-            return (u.has("dont_want") or u.has("not_ordered")) and not u.has("want_it") and not u.has("schedule")
+            returnish = u.has("dont_want") or u.has("not_ordered") or \
+                re.search(r"\breturn|\bcancel|\bwapas|\bvapas|\bnot needed\b|\bsend (?:it )?back\b|\btake (?:it )?back\b|वापस|रद्द|திருப்பி|கேன்சல்", text, re.I)
+            return bool(returnish) and not u.has("want_it") and not u.has("schedule") and restates(text, "rto")
+        if act == "reattempt" and not plain_yes(text, require_yes=False):
+            return False
         if act == "reattempt":
             if u.has("any_day") or (u.slot == "any" and not u.day):
                 return True
@@ -746,7 +749,7 @@ class Engine:
                 same_slot = u.slot in (None, "any", pending.get("slot"))
                 return same_day and same_slot and (u.has("want_it") or u.has("yes") or bool(u.day and u.slot))
         if act == "prepaid":
-            return u.has("prepaid") and not u.has("address")
+            return u.has("prepaid") and not u.has("address") and restates(text, "prepaid")
         return False
 
     def _contradicts(self, u: Understanding, pending: dict) -> bool:
@@ -947,7 +950,7 @@ class Engine:
         focus = self.s["focus"]
         d = self.s["draft"]
         if getattr(self, "prev_asked", None) == "slot" and d.get("date") and not d.get("slot"):
-            d["slot"] = "any"                       # "ok"/"any is fine" to "which time?": offer the earliest
+            # a bare "yes" to "morning, afternoon or evening?" picks none of them: ask again ("any time" is handled apart)
             return self._reattempt_flow(Understanding(intents=["want_it"]))
         if focus == "address":
             self.say("ask_address")
@@ -1376,7 +1379,8 @@ class Engine:
         self.set_stage("done", "resolved")
         if action == "reattempt":
             d = date.fromisoformat(pending["date"])
-            prepaid = str((self.ndr.get("payment_mode") or "")).lower().startswith("prepaid") or self.s.get("prepaid_done")
+            prepaid = str((self.ndr.get("payment_mode") or "")).lower().startswith("prepaid") or self.s.get("prepaid_done") \
+                or self.s.get("wants_prepaid")     # online payment comes next: don't say "keep cash ready"
             key = "done_reattempt_prepaid" if prepaid else "done_reattempt"
             self.say(key, date=human_date(d, self.lang), slot=human_slot(pending["slot"], self.lang))
         elif action == "address_update":

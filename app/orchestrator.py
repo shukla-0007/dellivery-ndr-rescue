@@ -229,6 +229,14 @@ def _handle_customer_message(conv_id: str, text: str, api_key: str | None = None
             if conv is None:
                 raise KeyError(conv_id)
             now = utcnow()
+            prev = (s.query(Message).filter_by(conversation_id=conv.id, sender="customer")
+                    .order_by(Message.id.desc()).first())
+            dup = prev is not None and prev.text == text and _aware(prev.created_at) and \
+                (now - _aware(prev.created_at)).total_seconds() < 15
+            if dup:
+                # the same message delivered twice (a double tap, a webhook retry): answered once, never twice
+                add_event(s, conv, conv.awb, "DUPLICATE_MESSAGE_IGNORED", {"chars": len(text)})
+                return []
             s.add(Message(conversation_id=conv.id, sender="customer", text=text, created_at=now))
             conv.last_customer_at = now
             add_event(s, conv, conv.awb, "MESSAGE_RECEIVED", {"chars": len(text)})

@@ -246,6 +246,7 @@ CONDITIONAL_RE = re.compile(r"\b(?:warna|varna|nahi to|nahi toh|otherwise|else|o
 YES_PATTERNS = [
     r"^(?:y|yy|yes+|yeah|yea|yep|yup|ya+|yah|ok+|okay|okey|k|sure|aama|aamaa|aam|sari|seri|correct da|hn|hnji|han ji|hanji|correct|right|confirm|confirmed|done|fine|perfect|haan|han|haa|ha|ji|ji haan|haanji|theek|thik|sahi|bilkul|chalega|ho gaya)\b",
     r"\b(?:yes|correct|confirmed?|that'?s right|sounds good|go ahead|absolutely)\b",
+    r"\b(?:works for me|works|that'?s fine|fine by me|looks good|all good|cool|great|perfect|alright|done)\b", r"^\s*(?:👍|👌|✅|🙏)+\s*$",
     r"\b(?:haan|haa|han)\b.*\b(?:sahi|theek|thik|correct|ok)\b", r"\bsahi hai\b", r"\bsahi h\b", r"\bthik h\b", r"\btheek h\b", r"\btheek hai\b", r"\bthik hai\b",
     r"^हाँ", r"^हां", r"^जी", r"सही है", r"ठीक है", r"बिल्कुल", r"^ओके",
     r"^ஆம்", r"^ஆமா", r"சரி", r"ஓகே", r"உறுதி",
@@ -268,32 +269,79 @@ _YES_FILLER = {
     "भेज", "भेजो", "भेजिए", "देना", "को", "में", "पर", "पे", "आना", "आइए", "हो", "गया", "शुक्रिया", "पक्का", "अच्छा",
     "ஆமாம்", "ஆம்", "ஆமா", "சரி", "சரிங்க", "சரிதான்", "ஓகே", "நன்றி", "பண்ணுங்க", "செய்யுங்க", "கரெக்ட்", "உறுதி",
     "கொண்டு", "வாங்க", "அனுப்புங்க", "அன்று", "அப்போ", "தான்", "ரொம்ப", "நல்லது", "ஓக்கே", "பண்ணிடுங்க",
+    "any", "anytime", "whenever", "koi", "bhi", "looks", "by", "main", "mai", "ghar", "rahunga", "rahungi", "rahenge",
+    "मैं", "घर", "रहूँगा", "रहूंगा", "रहूँगी", "रहूंगी", "வீட்ல", "இருப்பேன்", "இருப்போம்", "be", "there", "here",
     "s", "ll", "m", "re", "d", "ve", "aama", "aamaa", "aam", "aamam", "sari", "seri", "saringa", "ok", "correct", "da", "nga",
 }
 ADDRESS_CHANGED_RE = re.compile(r"\baddress\s+(?:has\s+|is\s+)?(?:changed|different|wrong)|\b(?:i'?ve|i have|we'?ve|we have)\s+(?:moved|shifted)\b|"
                                 r"\b(?:shift|move)\s+ho\s+gay[ae]\b|\bghar\s+badal|घर\s*बदल|शिफ्ट\s*हो\s*गए|\b(?:new|other|different)\s+address\b|"
                                 r"\bpata\s+(?:badal|alag|galat)|\baddress\s+(?:badal|change)|पता\s*(?:बदल|अलग|गलत)|नया\s*पता|"
                                 r"(?:முகவரி|அட்ரஸ்)\S*\s*(?:மாறி|மாத்த|வேற|தப்பு)|புது\s*(?:முகவரி|அட்ரஸ்)", re.I)
+_YES_WORDS_ONLY = {"y", "yes", "yeah", "yep", "yup", "ok", "okay", "k", "sure", "fine", "correct", "right", "please", "pls",
+                   "thanks", "thank", "you", "haan", "han", "ha", "ji", "theek", "thik", "hai", "हाँ", "हां", "जी", "ठीक", "है",
+                   "ஆமா", "ஆம்", "ஆமாம்", "சரி", "சரிங்க", "go", "ahead", "done", "aama", "sari"}
 CONTRAST_RE = re.compile(r"\b(?:but|however|though|although|except|lekin|magar|wait|actually|hold on|one more|ek baat|aur|"
                          r"par\s+(?:abhi|ek|mera|address|pata))\b|लेकिन|मगर|पर\s+(?:मेरा|पता|एक)|और|ஆனா|ஆனால்|ஒரு நிமிஷம்|"
                          r"\?|\bkya\b|\bkyaa\b|क्या", re.I)
 
 
-def plain_yes(text: str, extra_ok: set[str] | None = None) -> bool:
+def plain_yes(text: str, extra_ok: set[str] | None = None, require_yes: bool = True) -> bool:
     """True only when the whole message is a yes (plus politeness and day/time words). Not for questions or "but"."""
     t = norm(text).lower()
     if not t or CONTRAST_RE.search(t) or re.search(r"\S+ா\?|\S+ாங்களா|\S+ீங்களா|\S+ுமா\b", t):
         return False
-    if not _has(t, YES_PATTERNS):
+    if require_yes and not _has(t, YES_PATTERNS):
         return False
     ok = _YES_FILLER | (extra_ok or set())
-    for w in re.split(r"[\s,.!;:()\-_'\"🙏😊👍❤️✅]+", t):
+    for w in re.split(r"[\s,.!;:()\-_'\"🙏😊👍👌🏻🏼🏽❤️✅]+", t):
         if not w or w in ok or re.fullmatch(r"\d{1,4}(?:am|pm|st|nd|rd|th)?", w):
             continue
-        if extract_day(w) or extract_slot(w) or w[:3] in MONTHS or w in NATIVE_MONTHS:
+        if extract_day(w) or extract_slot(w) or re.fullmatch(r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*", w) and w[:3] in MONTHS and w not in _NOT_MONTHS or w in NATIVE_MONTHS:
             continue
         return False
     return True
+
+
+_NOT_MONTHS = {"maybe", "decide", "decided", "decision", "marriage", "married", "marry", "junk", "janta", "novel", "octopus", "augment", "mayday", "mayb", "mars", "sepoy"}
+_TOKEN_SPLIT = re.compile(r"[\s,.!;:()\-_'\"🙏😊👍👌🏻🏼🏽❤️✅]+")
+# a restatement of the read-back counts as a yes only if EVERY word is one of these (plus yes words): nothing about
+# later, other places, conditions or questions
+_RESTATE_WORDS = {
+    "rto": {"i", "don't", "dont", "don", "didn", "do", "not", "won", "it's", "its", "want", "need", "it", "this", "the", "parcel", "order", "item", "please", "pls",
+            "return", "cancel", "send", "back", "take", "no", "nope", "anymore", "just", "yes", "ok", "okay", "sure", "needed",
+            "mujhe", "nahi", "nhi", "chahiye", "wapas", "vapas", "kar", "do", "le", "jao", "bhej", "ise", "isko", "ye", "yeh",
+            "मुझे", "नहीं", "चाहिए", "वापस", "कर", "दो", "दीजिए", "भेज", "इसे", "यह", "ले", "जाओ", "रद्द",
+            "வேண்டாம்", "எனக்கு", "திருப்பி", "அனுப்புங்க", "அனுப்பிடுங்க", "கேன்சல்", "பண்ணுங்க", "வேணாம்", "இது", "சரி",
+            "t", "s", "m", "ve", "re", "d", "said", "told", "already", "you", "have", "are", "arey", "arre", "bola", "na",
+            "kaha", "toh", "to", "maine", "bhai", "अरे", "बोला", "ना", "कहा", "तो", "है", "हमने", "कुछ", "मंगवाया", "kuch",
+            "mangwaya", "definitely", "certainly", "certain", "absolutely", "really", "totally", "100%", "bilkul", "pakka",
+            "never", "ordered", "didn't", "did", "i'm", "sure", "am", "maine", "kiya", "mangaya", "kabhi", "order",
+            "मैंने", "किया", "मंगाया", "कभी", "ऑर्डर", "நான்", "ஆர்டர்", "பண்ணல", "பண்ணவே", "இல்ல", "இல்லை"},
+    "prepaid": {"i", "i'll", "ll", "will", "pay", "online", "payment", "link", "send", "the", "me", "now", "please", "pls", "ok",
+                "okay", "yes", "sure", "do", "it", "switch", "prepaid", "upi", "haan", "ji", "bhej", "bhejo", "do", "kar", "karo",
+                "karunga", "karungi", "dunga", "dungi", "abhi", "main", "mai", "online", "pe", "par",
+                "हाँ", "जी", "लिंक", "भेज", "दो", "दीजिए", "ऑनलाइन", "पेमेंट", "करूँगा", "करूंगा", "करूँगी", "कर", "मैं", "अभी",
+                "ஆமா", "ஆம்", "சரி", "லிங்க்", "அனுப்புங்க", "ஆன்லைன்ல", "ஆன்லைன்", "கட்டறேன்", "பண்றேன்", "இப்போ"},
+}
+_RESTATE_NEG_RETURN = re.compile(r"\b(?:don'?t|do not|not|no|nahi|nhi)\b[^,.;]{0,25}\b(?:return\w*|cancel\w*|back|wapas|vapas)\b|"
+                                 r"\b(?:return\w*|cancel\w*|wapas|vapas)\b[^,.;]{0,15}\b(?:nahi|nhi|not|no)\b|"
+                                 r"(?:वापस|रद्द)[^,.;]{0,15}नहीं|नहीं[^,.;]{0,15}(?:वापस|रद्द)|திருப்பி\S*\s*\S*\s*வேண்டாம்|ரிட்டர்ன்\S*\s*வேண்டாம்", re.I)
+
+
+def restates(text: str, action: str) -> bool:
+    """True when the message only restates the read-back ("I don't want it, take it back", "send the link"), with
+    no extra content: no later/now, no other place, no condition, no question."""
+    t = norm(text).lower()
+    if not t or CONTRAST_RE.search(t) or "?" in t:
+        return False
+    if re.search(r"\b(?:never|didn'?t|did not|not|nahi|nhi)\s+(?:said|say|bola|kaha|told)\b|\b(?:who|kisne)\s+(?:said|bola|kaha)\b|"
+                 r"\bmaine\s+(?:kab|nahi|nhi)\s+(?:bola|kaha)|(?:नहीं|कब)\s*(?:कहा|बोला)|யார்\s*சொன்ன|சொல்லல", t):
+        return False                    # "I never said I don't want it", "maine nahi bola nahi chahiye"
+    if action == "rto" and _RESTATE_NEG_RETURN.search(t):
+        return False                    # "I don't want it returned", "don't want to cancel", "वापस नहीं चाहिए"
+    ok = _YES_WORDS_ONLY | _RESTATE_WORDS.get(action, set())
+    words = [w for w in _TOKEN_SPLIT.split(t) if w]
+    return bool(words) and all(w in ok for w in words)
 
 
 NO_PATTERNS = [
@@ -530,7 +578,7 @@ def extract_day(text: str) -> DayRef | None:
 HOUR_RE = re.compile(r"(?<![\d:/-])(\d{1,2})(?::\d{2})?\s*(am|a\.m\.|pm|p\.m\.|baje|बजे|மணி|o'?clock|hrs?)", re.I)
 
 
-BARE_HOUR_RE = re.compile(r"\b(?:after|post|from|around|by|at|before)\s+(\d{1,2})(?::\d{2})?\b(?!\s*(?:days?|din|st|nd|rd|th|%))", re.I)
+BARE_HOUR_RE = re.compile(r"\b(?:after|post|from|around|by|at|before|between)\s+(\d{1,2})(?::\d{2})?\b(?!\s*(?:days?|din|st|nd|rd|th|%))", re.I)
 
 
 def _slot_from_hour(text: str) -> str | None:
@@ -1051,6 +1099,9 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
         u.intents.append("dont_want")
     if _has(t, KEEP_IT_PATTERNS):
         u.intents.append("want_it")
+    if "dont_want" in u.intents and MISTAKE_RE.search(t) and re.search(r"\b(?:i|we)\s+(?:still\s+)?(?:want|need)\s+it\b|"
+                                                                      r"(?<!nahi )(?<!nhi )\bchahiye\b|(?<!नहीं )चाहिए|வேணும்|வேண்டும்", t, re.I):
+        u.intents = [i for i in u.intents if i != "dont_want"] + ["want_it"]   # "my son refused it by accident, I want it"
     if "dont_want" in u.intents and DELIVER_WISH_RE.search(t) and \
             not re.search(r"\bback\b|\breturn|\brto\b|\bwapas\b|\bvapas\b|वापस|रिटर्न|திருப்பி|ரிட்டர்ன்", t, re.I) and (
             MISTAKE_RE.search(t) or extract_day(t) or extract_slot(t) or re.search(r"\bnew address\b|नए पते|नया पता|புது\s*(?:அட்ரஸ்|முகவரி)", t, re.I)):
@@ -1121,6 +1172,16 @@ def understand(text: str, fallback_lang: str = "en") -> Understanding:
     if looks_like_address(t) or re.search(PIN_LABEL, t, re.I):
         u.address = parse_address(t)
         u.intents.append("address")
+        if u.day:
+            rest = t
+            for part in (u.address.line1, u.address.landmark):
+                if part:
+                    rest = rest.replace(part, " ")
+            rest = re.sub(r"\b(?:near|opp(?:osite)?|behind)\s+[A-Z][\w ]{0,30}", " ", rest)
+            if not extract_day(rest):
+                u.day = None             # "12B, Friday Market Lane, near Sunday Bazaar": street names, not a day
+                if not u.slot and not u.after_day and "any_day" not in u.intents:
+                    u.intents = [i for i in u.intents if i != "schedule"]
     elif (re.search(r"(?<![\d/:-])\d{4,7}(?![\d/:-])", t) or re.search(r"(?<!\d)\d{3}\s\d{3}(?!\d)", t)) and len(t) < 60:
         pin, bad = extract_pincode(t)
         if not pin and not bad:

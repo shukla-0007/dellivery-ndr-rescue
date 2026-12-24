@@ -335,3 +335,13 @@ def test_eval_chat_marks_the_ndr_as_seen(env):
     start(c, "AWB1")
     with db.session_scope() as s:
         assert s.query(db.SeenNdr).filter_by(ndr_id="N1").first()
+
+
+
+def test_the_same_message_twice_at_once_is_answered_once(env):
+    c, fake = env
+    fake.p500 = fake.p_lost = 0.0
+    cid = start(c, "AWB0")["conversation_id"]
+    send(c, cid, "I never ordered this. Cancel it.")
+    assert send(c, cid, "I never ordered this. Cancel it.") == []
+    assert fake.count("rto", "AWB0") == 0

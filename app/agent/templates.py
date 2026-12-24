@@ -205,6 +205,12 @@ T: dict[str, dict[str, str]] = {
         "hi": "ध्यान दें: पड़ोसी या गार्ड को देने का निर्देश मैं सिस्टम में नहीं डाल सकता, कूरियर आपके पते पर ही आएगा। आप न हों तो वहाँ कोई भी ले सकता है।",
         "ta": "குறிப்பு: பக்கத்து வீட்டார் அல்லது காவலாளியிடம் கொடுக்கும் குறிப்பை எங்கள் அமைப்பில் சேர்க்க முடியாது, கூரியர் உங்கள் முகவரிக்கே வருவார். நீங்கள் இல்லையென்றால், அங்கே யாராவது பெற்றுக்கொள்ளலாம்.",
     },
+    "rto_refund_q": {
+        "en": "Your return is confirmed. This order was cash on delivery, so nothing was charged and there is nothing to refund. If you paid for it some other way, our support team can check: {ops}.",
+        "hinglish": "Aapka return confirm hai. Ye order cash on delivery tha, isliye koi paisa nahi liya gaya aur refund ki zaroorat nahi hai. Agar aapne kisi aur tarah pay kiya tha, toh support team check kar degi: {ops}.",
+        "hi": "आपका रिटर्न पक्का है। यह ऑर्डर कैश ऑन डिलीवरी था, इसलिए कोई पैसा नहीं लिया गया और रिफंड की ज़रूरत नहीं है। अगर आपने किसी और तरह भुगतान किया था, तो सपोर्ट टीम देख लेगी: {ops}।",
+        "ta": "உங்கள் ரிட்டர்ன் உறுதியானது. இது கேஷ் ஆன் டெலிவரி ஆர்டர், அதனால் பணம் எதுவும் வசூலிக்கப்படவில்லை, ரீஃபண்ட் தேவையில்லை. வேறு வழியில் பணம் செலுத்தியிருந்தால், எங்கள் சப்போர்ட் குழு பார்க்கும்: {ops}.",
+    },
     "cash_after_prepaid": {
         "en": "Your order has already been switched to online payment, and I can't switch it back to cash from here. I've asked our support team to help; they'll reply here shortly. You can also call {ops}.",
         "hinglish": "Aapka order pehle hi online payment par switch ho chuka hai, aur main use yahan se wapas cash par nahi kar sakta. Maine support team ko bata diya hai, woh jaldi yahin reply karenge. Aap {ops} par call bhi kar sakte hain.",

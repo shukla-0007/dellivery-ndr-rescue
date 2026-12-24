@@ -596,11 +596,17 @@ def test_readback_needs_a_plain_yes():
     assert c.writes == ["reattempt"]
 
 
-def test_same_message_twice_is_not_a_yes():
+def test_restating_the_return_is_a_yes_but_not_with_extra_content():
     c = Convo("CUSTOMER_REFUSED")
     c.say("I did not order this, take it back")
-    c.say("I did not order this, take it back")
-    assert not c.writes
+    c.say("no, I did not order this, take it back")
+    assert c.writes == ["rto"]
+    for reply in ["I don't want it delivered right now, later maybe", "please don't send it back", "I never said I don't want it",
+                  "not this colour, I want the black one", "is paying online safe?", "how about next week"]:
+        c = Convo("CUSTOMER_REFUSED")
+        c.say("I don't want it")
+        c.say(reply)
+        assert "rto" not in c.writes, reply
 
 
 def test_yes_stop_at_readback_opts_out_and_other_stops_dont():
@@ -706,3 +712,42 @@ def test_yes_but_moved_asks_address_and_keeps_the_day():
     c.say("yes")
     c.say("yes")
     assert c.writes == ["address", "reattempt"] and c.fake.ships["AWB1"]["next_attempt"]["slot"] == "morning"
+
+
+def test_restatements_need_every_word_on_the_whitelist():
+    no = {"CUSTOMER_REFUSED": ("I don't want it", ["not right now, next month maybe", "don't return, I'll collect it",
+                                                    "wapas mat bhejo", "I don't want it but my mother does", "yes maybe"]),
+          "COD_NOT_READY": ("I want to pay online", ["will online be cheaper", "I already paid", "online but after I see it"]),
+          "CUSTOMER_NOT_REACHABLE": ("day after tomorrow morning", ["day after tomorrow morning at my shop",
+                                                                    "day after tomorrow morning only if before 10"])}
+    for reason, (opener, replies) in no.items():
+        for reply in replies:
+            c = Convo(reason)
+            c.say(opener)
+            c.say(reply)
+            assert not c.writes, reply
+    yes = {"CUSTOMER_REFUSED": ("I don't want it", ["ok take it back", "haan cancel kar do", "nahi chahiye"]),
+           "COD_NOT_READY": ("I want to pay online", ["ok send it", "haan link bhejo"]),
+           "CUSTOMER_NOT_REACHABLE": ("day after tomorrow morning", ["sounds good", "👌", "yes, I'll be at home"])}
+    for reason, (opener, replies) in yes.items():
+        for reply in replies:
+            c = Convo(reason)
+            c.say(opener)
+            c.say(reply)
+            assert c.writes, reply
+
+
+def test_retest5_smaller_items():
+    from app.agent.nlu import understand
+    assert understand("my daughter refused it accidentally, we still want it", "en").has("want_it")
+    assert understand("between 1 and 3 tomorrow", "en").slot == "afternoon"
+    assert understand("Shop 2, Monday Market Road, near Sunday Church, 411001", "en").day is None
+    c = Convo(lang="hinglish")
+    c.say("kal aa jao")
+    c.say("haan")
+    assert "pending" not in c.state or not c.state.get("pending")
+    c = Convo("CUSTOMER_REFUSED")
+    c.say("I don't want it")
+    c.say("yes")
+    r = c.say("so when is my money coming back?")
+    assert "nothing to refund" in r[0]
