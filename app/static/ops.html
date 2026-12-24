@@ -470,7 +470,7 @@ function updateView(v, c) {
       // Demo only: in production the customer is on WhatsApp. This opens the page that stands in for their phone.
       el('a', { href:'/chat/' + c.id, target:'_blank', rel:'noopener', title:"Demo only: opens the customer's side, which stands in for their WhatsApp" }, "Customer's phone (demo) ↗"),
       // Voice bonus: the free call page (keypad menu). Hidden once the customer said STOP: they are never called.
-      ...(c.call_url && !stopped ? [el('a', { href:c.call_url, target:'_blank', rel:'noopener', title:'Demo only: the keypad call the customer gets after the reminder goes unanswered' }, 'Call (demo) ↗')] : []));
+      ...(c.call_url && !stopped && !done && !['needs_ops', 'human'].includes(c.status) && !['done', 'closed', 'handoff'].includes((c.state || {}).stage) ? [el('a', { href:c.call_url, target:'_blank', rel:'noopener', title:'Demo only: the keypad call the customer gets after the reminder goes unanswered' }, 'Call (demo) ↗')] : []));
     const add = (label, cls, fn) => { const b = el('button', { class:cls }, label); b.onclick = () => fn(b); v.head.append(b); };
     if (!stopped && !done) add('Close without booking', '', async (b) => {
       if (await ask('Close without booking anything?', 'Nothing is written to the TMS, so the courier sees no change. To book a slot or a return, use “Book the outcome yourself”.', 'Close it')) run(b, () => api(path('resolve'), { agent, note:'resolved by desk' }), 'Closed.'); });

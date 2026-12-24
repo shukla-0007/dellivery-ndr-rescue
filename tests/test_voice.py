@@ -119,3 +119,16 @@ def test_far_date_menu_names_every_option(env):
     menu = r["say"][-1]
     assert "press 1" in menu and "press 2" in menu and len(r["options"]) >= 3
     assert all(o["label"] for o in r["options"])
+
+
+def test_call_on_a_finished_chat_says_why(env):
+    c, _ = env
+    cid = start(c, "AWB0")
+    c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "tomorrow evening"})
+    c.post(f"/api/eval/conversations/{cid}/messages", json={"text": "yes"})
+    r = press(c, cid, None)
+    assert not r["gather"] and "already booked" in " ".join(r["say"])
+    cid2 = start(c, "AWB2")
+    c.post(f"/api/eval/conversations/{cid2}/messages", json={"text": "I want to talk to a person"})
+    r2 = press(c, cid2, None)
+    assert not r2["gather"] and "Our team is already handling" in " ".join(r2["say"])

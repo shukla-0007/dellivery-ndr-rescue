@@ -92,6 +92,42 @@ V = {
         "hi": "पता बदलने के लिए व्हाट्सऐप पर पूरा पता और पिनकोड भेजें, या टीम के लिए 9 दबाएँ।",
         "ta": "முகவரி மாற்ற, வாட்ஸ்அப்பில் முழு முகவரியும் பின்கோடும் அனுப்புங்கள், அல்லது குழுவுக்கு 9 அழுத்தவும்.",
     },
+    "already_booked": {
+        "en": "Your delivery is already booked for {date}, {slot}. Nothing more is needed from you.",
+        "hinglish": "Aapki delivery {date}, {slot} ke liye pehle se book hai. Aapko aur kuch karne ki zaroorat nahi.",
+        "hi": "आपकी डिलीवरी {date}, {slot} के लिए पहले से बुक है। आपको और कुछ करने की ज़रूरत नहीं।",
+        "ta": "உங்கள் டெலிவரி {date}, {slot} க்கு ஏற்கனவே பதிவு செய்யப்பட்டுள்ளது. நீங்கள் வேறு எதுவும் செய்ய வேண்டியதில்லை.",
+    },
+    "already_return": {
+        "en": "Your return is already confirmed. You won't be charged.",
+        "hinglish": "Aapka return pehle se confirm hai. Aapse koi paisa nahi liya jayega.",
+        "hi": "आपका रिटर्न पहले से पक्का है। आपसे कोई पैसा नहीं लिया जाएगा।",
+        "ta": "உங்கள் திருப்பி அனுப்புதல் ஏற்கனவே உறுதி செய்யப்பட்டது. கட்டணம் இல்லை.",
+    },
+    "already_address": {
+        "en": "Your new address is already saved for the next delivery.",
+        "hinglish": "Aapka naya address agli delivery ke liye save ho chuka hai.",
+        "hi": "आपका नया पता अगली डिलीवरी के लिए सेव हो चुका है।",
+        "ta": "உங்கள் புதிய முகவரி அடுத்த டெலிவரிக்காக ஏற்கனவே சேமிக்கப்பட்டுள்ளது.",
+    },
+    "already_prepaid": {
+        "en": "Your order is already switched to online payment.",
+        "hinglish": "Aapka order pehle se online payment par hai.",
+        "hi": "आपका ऑर्डर पहले से ऑनलाइन भुगतान पर है।",
+        "ta": "உங்கள் ஆர்டர் ஏற்கனவே ஆன்லைன் கட்டணத்துக்கு மாற்றப்பட்டுள்ளது.",
+    },
+    "already_desk": {
+        "en": "Our team is already handling your delivery and will contact you soon. You can also call {ops}.",
+        "hinglish": "Hamari team aapki delivery dekh rahi hai aur jald sampark karegi. Aap {ops} par call bhi kar sakte hain.",
+        "hi": "हमारी टीम आपकी डिलीवरी देख रही है और जल्द संपर्क करेगी। आप {ops} पर कॉल भी कर सकते हैं।",
+        "ta": "எங்கள் குழு உங்கள் டெலிவரியைக் கவனித்து வருகிறது, விரைவில் தொடர்பு கொள்வார்கள். {ops} க்கும் அழைக்கலாம்.",
+    },
+    "already_closed": {
+        "en": "This request is already closed. For any help, call {ops}.",
+        "hinglish": "Yeh request band ho chuki hai. Madad ke liye {ops} par call karein.",
+        "hi": "यह अनुरोध बंद हो चुका है। मदद के लिए {ops} पर कॉल करें।",
+        "ta": "இந்த கோரிக்கை ஏற்கனவே முடிந்துவிட்டது. உதவிக்கு {ops} அழைக்கவும்.",
+    },
     "no_input": {
         "en": "Sorry, I didn't get that.",
         "hinglish": "Maaf kijiye, samajh nahi aaya.",
@@ -361,6 +397,31 @@ def _finished(state: dict, status: str) -> bool:
     return state.get("stage") in DONE_STAGES or status in ("opted_out", "resolved", "closed", "needs_ops", "human")
 
 
+def why_finished(state: dict, status: str, lang: str, ops: str) -> str:
+    from datetime import date as _date
+    from .agent.templates import human_slot
+    out = state.get("outcome") or {}
+    act = out.get("action")
+    if state.get("stage") == "done" or status == "resolved":
+        if act == "reattempt" and out.get("date"):
+            try:
+                d = human_date(_date.fromisoformat(out["date"]), lang)
+            except ValueError:
+                d = out["date"]
+            return vt("already_booked", lang, date=d, slot=human_slot(out.get("slot") or "any", lang) if out.get("slot") else "")
+        if act == "rto":
+            return vt("already_return", lang)
+        if act == "address_update":
+            return vt("already_address", lang)
+        if act == "prepaid":
+            return vt("already_prepaid", lang)
+        if status == "resolved" and not act:
+            return vt("already_desk", lang, ops=ops)
+    if state.get("stage") == "closed" or status in ("closed", "closed_abuse"):
+        return vt("already_closed", lang, ops=ops)
+    return vt("already_desk", lang, ops=ops)        # with the desk: handoff, needs_ops or a person has taken over
+
+
 def start_turn(conv_id: str, now=None) -> VoiceTurn:
     """The customer picked up: who we are, why we call, and the menu for where the chat stands."""
     from .agent.engine import _fmt_vars
@@ -371,7 +432,9 @@ def start_turn(conv_id: str, now=None) -> VoiceTurn:
     v = _fmt_vars(ndr, brand, lang)
     intro = vt("intro", lang, name=v.get("name", ""), brand=v.get("brand", ""), item=v.get("item", ""))
     if _finished(state, status):
-        return VoiceTurn(lang=lang, say=[intro, vt("goodbye", lang)], gather=False)
+        # nothing left to choose: say why, so the call never just ends without a reason
+        return VoiceTurn(lang=lang, say=[intro, why_finished(state, status, lang, v.get("ops", "")), vt("goodbye", lang)],
+                         gather=False)
     menu, opts = menu_options(state, lang, brand.allowed_actions, now or _now())
     return VoiceTurn(lang=lang, say=[intro, menu], options=opts)
 
