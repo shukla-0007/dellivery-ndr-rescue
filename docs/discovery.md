@@ -43,7 +43,7 @@ Outcomes the agent can reach: **re-attempt** (date today to +3 days IST, no Sund
 
 **In scope (5 days):** NDR ingestion (polling with pagination, webhook), conversation agent for the 5 failure reasons in English, Hinglish, Hindi and Tamil script, confirmation before every write, idempotent write-back with a ledger, per-shipment timeline, one reminder then hand-off, ops console (live list, filters, conversation view, takeover, metrics), PII masking, no-promise guard, STOP, per-brand config, eval harness on the 300 samples.
 
-**Not in scope:** real WhatsApp Business API (needs Meta approval and template messages; we ship a web chat with the same shape), payments (the TMS sends the link), courier routing, refunds/returns processing, a production auth system for the console (single shared token), voice calls (bonus, only if time and a free telephony trial allow).
+**Not in scope:** real WhatsApp Business API (needs Meta approval and template messages; we ship a web chat with the same shape), payments (the TMS sends the link), courier routing, refunds/returns processing, a production auth system for the console (single shared password), real phone calls (a free Twilio trial can't play our own menu, so the voice bonus is a keypad call answered on a browser call page; the same menu is ready as Twilio TwiML for a paid account).
 
 ## 6. Key decisions and trade-offs
 

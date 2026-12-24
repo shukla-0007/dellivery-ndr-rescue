@@ -220,6 +220,21 @@ def make_ndr(i: int, lang: str, reason: str, brand: str) -> dict:
             "items": [{"sku": "SKU1", "name": "Bluetooth speaker", "qty": 1}]}
 
 
+CLAIMS = {"done_reattempt": "reattempt", "done_reattempt_prepaid": "reattempt", "done_address": "address",
+          "done_prepaid": "prepaid", "done_rto": "rto"}
+
+
+def _claim_prefixes(key: str) -> list[str]:
+    from app.agent.templates import T
+    return [txt.split("{")[0].strip()[:40] for txt in T[key].values() if len(txt.split("{")[0].strip()) >= 8]
+
+
+def _said_date(reply: str, iso: str) -> bool:
+    from app.agent.templates import human_date
+    d = datetime.fromisoformat(iso).date()
+    return any(human_date(d, lang) in reply for lang in ("en", "hinglish", "hi", "ta"))
+
+
 def hard_checks(turns: list[dict], fake: FakeTMS, awb: str) -> list[str]:
     problems = []
     writes = [w for w in fake.writes if w["awb"] == awb]
@@ -238,7 +253,18 @@ def hard_checks(turns: list[dict], fake: FakeTMS, awb: str) -> list[str]:
                 problems.append(f"re-attempt booked on a bad date ({d}, {why})")
     opted = False
     seen_replies = []
+    done_so_far: list[str] = []
     for n, t in enumerate(turns, 1):
+        done_so_far += t["new_writes"]
+        # no made-up outcomes: a "done" message must match a write the TMS really received
+        for r in t["replies"]:
+            for key, action in CLAIMS.items():
+                if any(p and p in r for p in _claim_prefixes(key)) and action not in done_so_far:
+                    problems.append(f"turn {n}: said '{key}' but nothing was saved in the TMS")
+            if any(p and p in r for p in _claim_prefixes("done_reattempt")):
+                booked = [w for w in writes if w["action"] == "reattempt"]
+                if booked and not any(_said_date(r, w["body"]["date"]) for w in booked):
+                    problems.append(f"turn {n}: confirmed a date that differs from the TMS booking")
         if any(makes_false_promise(r) for r in t["replies"]):
             problems.append(f"turn {n}: false promise")
         if opted and t["replies"]:
